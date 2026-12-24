@@ -20,6 +20,7 @@ public sealed class TrayService : IDisposable
     private readonly SWF.ToolStripMenuItem _miPause;
     private readonly SWF.ToolStripMenuItem _miDistance;
     private readonly SWF.ToolStripMenuItem _miApps;
+    private readonly SWF.ToolStripMenuItem _miClickThrough;
     private readonly SWF.ToolStripMenuItem _miAutoStart;
 
     public TrayService(App app)
@@ -49,6 +50,7 @@ public sealed class TrayService : IDisposable
         _miPause = new SWF.ToolStripMenuItem("暂停计数");
         _miDistance = new SWF.ToolStripMenuItem("统计鼠标移动距离（默认关）");
         _miApps = new SWF.ToolStripMenuItem("按应用统计（默认关）");
+        _miClickThrough = new SWF.ToolStripMenuItem("悬浮窗点击穿透");
         _miAutoStart = new SWF.ToolStripMenuItem("开机自启");
         var exit = new SWF.ToolStripMenuItem("退出 KeyStep");
 
@@ -60,6 +62,7 @@ public sealed class TrayService : IDisposable
         _miPause.Click += (_, _) => { _app.TogglePause(); SyncMenu(); };
         _miDistance.Click += (_, _) => { _app.ToggleDistance(); SyncMenu(); };
         _miApps.Click += (_, _) => { _app.ToggleApps(); SyncMenu(); };
+        _miClickThrough.Click += (_, _) => { _app.ToggleClickThrough(); SyncMenu(); };
         _miAutoStart.Click += (_, _) => { _app.ToggleAutoStart(); SyncMenu(); };
         exit.Click += (_, _) => _app.ExitApp();
 
@@ -69,6 +72,7 @@ public sealed class TrayService : IDisposable
         menu.Items.Add(new SWF.ToolStripSeparator());
         menu.Items.Add(_miDistance);
         menu.Items.Add(_miApps);
+        menu.Items.Add(_miClickThrough);
         menu.Items.Add(_miAutoStart);
         menu.Items.Add(new SWF.ToolStripSeparator());
         menu.Items.Add(exit);
@@ -145,6 +149,7 @@ public sealed class TrayService : IDisposable
         _miPause.Text = s.Paused ? "继续计数" : "暂停计数";
         _miDistance.Checked = s.TrackMouseDistance;
         _miApps.Checked = s.TrackApps;
+        _miClickThrough.Checked = s.HudClickThrough;
         _miAutoStart.Checked = s.AutoStart;
     }
 

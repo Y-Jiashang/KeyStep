@@ -39,6 +39,12 @@ public sealed class Settings
     /// <summary>悬浮窗贴边后是否自动缩进隐藏为边缘小条。</summary>
     public bool HudAutoHide { get; set; } = true;
 
+    /// <summary>悬浮窗是否点击穿透（鼠标操作直接落到下层窗口）。开启后无法拖动/悬停，需从托盘菜单关闭。</summary>
+    public bool HudClickThrough { get; set; } = false;
+
+    /// <summary>前台为全屏应用（游戏/视频/演示）时自动隐藏悬浮窗。</summary>
+    public bool HudHideFullscreen { get; set; } = true;
+
     /// <summary>是否开启久坐/休息提醒（按实际活跃时长计时）。</summary>
     public bool RestReminderEnabled { get; set; } = false;
 
@@ -50,6 +56,18 @@ public sealed class Settings
 
     /// <summary>连续活跃多少分钟后提醒喝水。</summary>
     public int WaterReminderMinutes { get; set; } = 60;
+
+    /// <summary>全屏应用（游戏/视频/演示）时静默久坐与喝水提醒。</summary>
+    public bool ReminderQuietFullscreen { get; set; } = true;
+
+    /// <summary>是否启用固定免打扰时段。</summary>
+    public bool ReminderQuietHours { get; set; } = false;
+
+    /// <summary>免打扰开始时间（HH:mm，支持跨夜）。</summary>
+    public string ReminderQuietStart { get; set; } = "22:00";
+
+    /// <summary>免打扰结束时间（HH:mm）。</summary>
+    public string ReminderQuietEnd { get; set; } = "08:00";
 
     /// <summary>每日按键目标（0 表示不启用目标环）。</summary>
     public long DailyGoal { get; set; } = 3000;

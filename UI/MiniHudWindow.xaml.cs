@@ -39,7 +39,13 @@ public partial class MiniHudWindow : Window
     private bool _mouseOver;
     private bool _collapsed;
     private bool _animating;
+    private bool _fullscreenHidden;
+    private IntPtr _hwnd;
     public bool AllowClose { get; set; }
+
+    private const int GwlExStyle = -20;
+    private const long WsExLayered = 0x00080000;
+    private const long WsExTransparent = 0x00000020;
 
     public MiniHudWindow(App app)
     {
@@ -50,6 +56,11 @@ public partial class MiniHudWindow : Window
         ApplyTheme();
         BuildMenu();
 
+        SourceInitialized += (_, _) =>
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            ApplyClickThrough();
+        };
         Loaded += OnLoaded;
         LocationChanged += (_, _) => SavePosition();
 
@@ -80,9 +91,47 @@ public partial class MiniHudWindow : Window
         ApplyNetworkVisibility();
         UpdateExtras();
         ApplyTheme();
+        ApplyClickThrough();
+        UpdateFullscreenVisibility();
 
         if (!AutoHideEnabled && _collapsed)
             ExpandFromEdge();
+    }
+
+    /// <summary>按设置切换鼠标点击穿透（WS_EX_TRANSPARENT）；分层样式保留，避免破坏 WPF 透明玻璃。</summary>
+    public void ApplyClickThrough()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        try
+        {
+            long ex = GetWindowLongPtr(_hwnd, GwlExStyle).ToInt64();
+            if (_engine.Settings.HudClickThrough)
+                ex |= WsExTransparent | WsExLayered;
+            else
+                ex &= ~WsExTransparent;
+            SetWindowLongPtr(_hwnd, GwlExStyle, new IntPtr(ex));
+        }
+        catch { }
+    }
+
+    /// <summary>全屏应用时临时隐藏悬浮窗，退出全屏且用户仍期望显示时恢复；不改写用户的显隐设置。</summary>
+    private void UpdateFullscreenVisibility()
+    {
+        bool hide = _engine.Settings.HudHideFullscreen && FullScreenDetector.IsFullscreen();
+        if (hide)
+        {
+            if (IsVisible)
+            {
+                Hide();
+                _fullscreenHidden = true;
+            }
+        }
+        else if (_fullscreenHidden)
+        {
+            _fullscreenHidden = false;
+            if (_engine.Settings.FloatingVisible && !IsVisible)
+                Show();
+        }
     }
 
     /// <summary>按设置切换深/浅玻璃配色（替换 DynamicResource 资源）。</summary>
@@ -160,6 +209,8 @@ public partial class MiniHudWindow : Window
 
     private void RefreshNumbers()
     {
+        UpdateFullscreenVisibility();
+
         var d = _engine.Today;
         KeyText.Text = UiFormat.Compact(d.KeyTotal);
         MouseText.Text = UiFormat.Compact(d.MouseTotal);
@@ -592,6 +643,12 @@ public partial class MiniHudWindow : Window
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeRect

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO;
 using System.Runtime.InteropServices;
 
 namespace KeyStep.Core;
@@ -411,6 +412,13 @@ public sealed class StatsEngine : IDisposable
 
     /// <summary>读取全部日期数据（CSV 导出用）。</summary>
     public List<DayStats> AllDays() => _store.LoadAll();
+
+    /// <summary>按日期读取单日数据（不存在返回 null），供“昨日同时段”等低频对比使用。</summary>
+    public DayStats? TryGetDay(DateTime date)
+    {
+        var path = _store.DayPath(date.ToString("yyyy-MM-dd"));
+        return File.Exists(path) ? _store.LoadDay(date.ToString("yyyy-MM-dd")) : null;
+    }
 
     private void RefreshForegroundApp()
     {

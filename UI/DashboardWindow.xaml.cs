@@ -20,8 +20,13 @@ public partial class DashboardWindow : Window
     private readonly DispatcherTimer _timer;
     private bool _ready;
     private bool _settingsDirty;
-    private int _trendRange = 7;
+    private string _trendMode = "7";
+    private string _trendShort = "近 7 天";
     private bool _appSortByTime = true;
+
+    // “昨日同时段”对比按天缓存，避免每秒读盘。
+    private string? _compareDate;
+    private DayStats? _compareYesterday;
 
     private readonly UpdateService _updater;
     private UpdateInfo? _updateInfo;
@@ -183,7 +188,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.8.2";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.9.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -240,11 +245,11 @@ public partial class DashboardWindow : Window
         PageSubtitle.Text = tag switch
         {
             "概览" => DateTime.Now.ToString("yyyy 年 M 月 d 日 dddd", new CultureInfo("zh-CN")),
-            "趋势" => $"最近 {_trendRange} 天输入趋势",
+            "趋势" => $"{_trendShort}输入趋势",
             "键盘热力图" => "今日各键敲击分布，颜色越深次数越多",
             "快捷键榜" => "今日最常用的组合键，仅统计 Ctrl / Alt / Win 组合",
             "应用统计" => "按当前前台应用汇总操作量与活跃时长，不记录输入内容",
-            "设置" => "计数口径、悬浮窗与数据管理",
+            "设置" => "悬浮窗、统计、提醒与数据管理",
             _ => ""
         };
 
@@ -343,29 +348,56 @@ public partial class DashboardWindow : Window
         }
 
         // 旧版本滚轮按净滚动累计可能为负，展示时取绝对值。
-        WheelValue.Text = $"滚轮 {UiFormat.Compact(Math.Abs(d.Wheel))} 格";
+        WheelValue.Text = $"按 96 DPI 估算 · 滚轮 {UiFormat.Compact(Math.Abs(d.Wheel))} 格";
 
-        // 里程碑段位
-        long total = life.KeyTotal;
-        int idx = 0;
-        for (int i = 0; i < Levels.Length; i++)
-            if (total >= Levels[i].Threshold) idx = i;
+        RenderCompare(d);
+    }
 
-        var (curThreshold, curName) = Levels[idx];
-        LevelName.Text = curName;
+    /// <summary>今日当前已过小时 vs 昨日同一时段的键盘量，昨日数据按天缓存、跨天自动刷新。</summary>
+    private void RenderCompare(DayStats today)
+    {
+        int elapsedHours = Math.Min(DateTime.Now.Hour + 1, 24);
+        long todaySoFar = SumHours(today, elapsedHours);
 
-        if (idx >= Levels.Length - 1)
+        CompareValue.Text = UiFormat.Compact(todaySoFar);
+        CompareUnit.Text = "键";
+
+        string yesterday = DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd");
+        if (_compareDate != yesterday || _compareYesterday == null)
         {
-            AnimateLevel(1);
-            LevelHint.Text = "已达最高段位";
+            _compareDate = yesterday;
+            _compareYesterday = _engine.TryGetDay(DateTime.Today.AddDays(-1));
         }
-        else
+
+        var y = _compareYesterday;
+        if (y == null)
         {
-            var (nextThreshold, nextName) = Levels[idx + 1];
-            double lp = Math.Clamp((total - curThreshold) / (double)(nextThreshold - curThreshold), 0, 1);
-            AnimateLevel(lp);
-            LevelHint.Text = $"距「{nextName}」还需 {UiFormat.Compact(nextThreshold - total)} 键";
+            CompareHint.Text = "昨日同时段暂无记录";
+            CompareHint.Foreground = Brush("#A1A1A6");
+            return;
         }
+
+        long yesterdaySoFar = SumHours(y, elapsedHours);
+        if (yesterdaySoFar <= 0)
+        {
+            CompareHint.Text = todaySoFar > 0 ? "昨日同时段为 0，今天已开始" : "昨日同时段暂无敲击";
+            CompareHint.Foreground = Brush("#A1A1A6");
+            return;
+        }
+
+        double pct = (todaySoFar - yesterdaySoFar) / (double)yesterdaySoFar * 100;
+        string arrow = pct >= 0 ? "↑" : "↓";
+        CompareHint.Text = $"昨日同期 {UiFormat.Compact(yesterdaySoFar)} · {arrow}{Math.Abs(pct):0}%";
+        CompareHint.Foreground = Brush(pct >= 0 ? "#34C759" : "#FF3B30");
+    }
+
+    private static long SumHours(DayStats d, int count)
+    {
+        long sum = 0;
+        int n = Math.Min(count, 24);
+        for (int i = 0; i < n; i++)
+            sum += d.HourKeys?[i] ?? 0;
+        return sum;
     }
 
     /// <summary>段位进度条仅在档位/进度明显变化时补间，避免每秒重启动画。</summary>
@@ -596,14 +628,97 @@ public partial class DashboardWindow : Window
     private void Range_Changed(object sender, RoutedEventArgs e)
     {
         if (!_ready) return;
-        _trendRange = Btn30.IsChecked == true ? 30 : 7;
-        PageSubtitle.Text = $"最近 {_trendRange} 天输入趋势";
+
+        if (Btn30.IsChecked == true) { _trendMode = "30"; _trendShort = "近 30 天"; }
+        else if (BtnMonth.IsChecked == true) { _trendMode = "month"; _trendShort = "本月"; }
+        else if (BtnAll.IsChecked == true) { _trendMode = "all"; _trendShort = "全部"; }
+        else { _trendMode = "7"; _trendShort = "近 7 天"; }
+
+        PageSubtitle.Text = $"{_trendShort}输入趋势";
         RenderTrend();
     }
 
-    private void RenderLongTerm()
+    /// <summary>按当前区间返回连续日历日（缺失补零）与起始日期。</summary>
+    private List<DayStats> GetTrendDays(out DateTime start)
+    {
+        var today = DateTime.Today;
+
+        if (_trendMode == "30")
+        {
+            start = today.AddDays(-29);
+            return _engine.RecentDays(30);
+        }
+        if (_trendMode == "month")
+        {
+            start = new DateTime(today.Year, today.Month, 1);
+            return _engine.RecentDays(today.Day);
+        }
+        if (_trendMode == "all")
+        {
+            var all = _engine.AllDays();
+            if (all.Count == 0)
+            {
+                start = today;
+                return new List<DayStats> { new() { Date = today.ToString("yyyy-MM-dd") } };
+            }
+
+            var dates = all
+                .Select(d => DateTime.TryParse(d.Date, out var dt) ? dt.Date : today)
+                .OrderBy(d => d)
+                .ToList();
+            start = dates.First();
+            var byDate = all.ToDictionary(d => d.Date);
+            var result = new List<DayStats>();
+            for (var dt = start; dt <= today; dt = dt.AddDays(1))
+            {
+                var key = dt.ToString("yyyy-MM-dd");
+                result.Add(byDate.TryGetValue(key, out var d)
+                    ? d
+                    : new DayStats { Date = key });
+            }
+            return result;
+        }
+
+        start = today.AddDays(-6);
+        return _engine.RecentDays(7);
+    }
+
+    /// <summary>统计从 start 起连续 count 个日历日的键盘总量（用于环比上一等长周期）。</summary>
+    private long SumKeyRange(DateTime start, int count)
+    {
+        long sum = 0;
+        for (int i = 0; i < count; i++)
+            sum += _engine.TryGetDay(start.AddDays(i))?.KeyTotal ?? 0;
+        return sum;
+    }
+
+    private void RenderLongTerm(List<DayStats> days, long sumKey, long prevKey, bool hasPrev)
     {
         var all = _engine.AllDays();
+
+        AvgTitle.Text = $"{_trendShort}日均键盘";
+        int n = Math.Max(1, days.Count);
+        AvgValue.Text = UiFormat.Compact((long)Math.Round(sumKey / (double)n));
+        AvgHint.Text = _trendMode == "all"
+            ? "按最早记录至今天的自然日平均"
+            : "按自然日平均（含未记录日）";
+
+        if (!hasPrev)
+        {
+            AvgCompare.Text = "";
+        }
+        else if (prevKey <= 0)
+        {
+            AvgCompare.Text = sumKey > 0 ? "上一等长周期无记录" : "暂无环比数据";
+            AvgCompare.Foreground = Brush("#A1A1A6");
+        }
+        else
+        {
+            double pct = (sumKey - prevKey) / (double)prevKey * 100;
+            string arrow = pct >= 0 ? "↑" : "↓";
+            AvgCompare.Text = $"环比上一周期 {arrow}{Math.Abs(pct):0}%";
+            AvgCompare.Foreground = Brush(pct >= 0 ? "#34C759" : "#FF3B30");
+        }
 
         bool IsActive(DayStats d) => d.KeyTotal + d.MouseTotal > 0;
 
@@ -626,9 +741,6 @@ public partial class DashboardWindow : Window
         StreakValue.Text = streak.ToString();
         StreakHint.Text = streak > 0 ? $"已连续记录 {streak} 天，继续保持" : "今天开始记录第一天";
 
-        long sum30 = _engine.RecentDays(30).Sum(d => d.KeyTotal);
-        AvgValue.Text = UiFormat.Compact((long)Math.Round(sum30 / 30.0));
-
         var best = all
             .Where(d => d.KeyTotal > 0)
             .OrderByDescending(d => d.KeyTotal)
@@ -650,11 +762,30 @@ public partial class DashboardWindow : Window
     private void RenderTrend()
     {
         if (TrendCanvas == null) return;
-        RenderLongTerm();
         var c = TrendCanvas;
         c.Children.Clear();
 
-        var days = _engine.RecentDays(_trendRange);
+        var days = GetTrendDays(out var rangeStart);
+        int trendN = days.Count;
+
+        // 环比上一等长周期；“全部”没有上一周期。本月对比上月同期天数。
+        long prevKey = 0;
+        bool hasPrev = _trendMode != "all";
+        if (hasPrev)
+        {
+            if (_trendMode == "month")
+            {
+                var firstThis = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+                var prevMonth = firstThis.AddMonths(-1);
+                int prevLen = Math.Min(trendN, DateTime.DaysInMonth(prevMonth.Year, prevMonth.Month));
+                prevKey = SumKeyRange(prevMonth, prevLen);
+            }
+            else
+            {
+                prevKey = SumKeyRange(rangeStart.AddDays(-trendN), trendN);
+            }
+        }
+
         double w = c.ActualWidth > 10 ? c.ActualWidth : 820;
         double h = 250;
         double top = 16, bottom = 28;
@@ -707,7 +838,8 @@ public partial class DashboardWindow : Window
             AddTrendBar(c, d.KeyTotal, cx - barW - 1, barW, top, chartH, "#0A84FF", max, d.Date + " 键盘");
             AddTrendBar(c, d.MouseTotal, cx + 1, barW, top, chartH, "#9CC4FF", max, d.Date + " 点击");
 
-            bool showLabel = _trendRange == 7 || i % 5 == 0 || i == n - 1;
+            int labelStep = Math.Max(1, n / 8);
+            bool showLabel = i % labelStep == 0 || i == n - 1;
             if (showLabel)
             {
                 var dt = DateTime.Parse(d.Date);
@@ -730,6 +862,34 @@ public partial class DashboardWindow : Window
             $"键盘共 {UiFormat.Compact(sumKey)} 次 · 点击 {UiFormat.Compact(sumClick)} 次 · " +
             $"活跃日均 {UiFormat.Compact(avg)} 次" +
             (peak != null && peak.KeyTotal > 0 ? $" · 峰值 {peak.Date}（{UiFormat.Compact(peak.KeyTotal)}）" : "");
+
+        RenderLongTerm(days, sumKey, prevKey, hasPrev);
+        RenderLevel(_engine.Lifetime);
+    }
+
+    /// <summary>趋势页底部的段位进度（从概览迁移）。</summary>
+    private void RenderLevel(LifetimeStats life)
+    {
+        long total = life.KeyTotal;
+        int idx = 0;
+        for (int i = 0; i < Levels.Length; i++)
+            if (total >= Levels[i].Threshold) idx = i;
+
+        var (curThreshold, curName) = Levels[idx];
+        LevelName.Text = curName;
+
+        if (idx >= Levels.Length - 1)
+        {
+            AnimateLevel(1);
+            LevelHint.Text = "已达最高段位";
+        }
+        else
+        {
+            var (nextThreshold, nextName) = Levels[idx + 1];
+            double lp = Math.Clamp((total - curThreshold) / (double)(nextThreshold - curThreshold), 0, 1);
+            AnimateLevel(lp);
+            LevelHint.Text = $"距「{nextName}」还需 {UiFormat.Compact(nextThreshold - total)} 键";
+        }
     }
 
     private static void AddTrendBar(Canvas c, long value, double x, double barW,
@@ -1165,6 +1325,22 @@ public partial class DashboardWindow : Window
         ResetHours.Text = (mins % 1440 / 60).ToString();
         ResetMinutes.Text = (mins % 60).ToString();
 
+        ChkHudFsHide.IsChecked = s.HudHideFullscreen;
+        ChkClickThrough.IsChecked = s.HudClickThrough;
+        ChkQuietFs.IsChecked = s.ReminderQuietFullscreen;
+        ChkQuietHours.IsChecked = s.ReminderQuietHours;
+        QuietStart.Text = s.ReminderQuietStart;
+        QuietEnd.Text = s.ReminderQuietEnd;
+
+        try
+        {
+            var storage = BackupService.GetStorageInfo(_app.DataDir);
+            StorageText.Text =
+                $"本地数据约 {storage.FormatBytes()}　·　每日记录 {storage.DayCount} 天　·　" +
+                $"周期归档 {storage.ArchiveCount} 份　·　备份 {storage.BackupCount} 个";
+        }
+        catch { StorageText.Text = ""; }
+
         DataPathText.Text = "数据目录：" + _app.DataDir;
     }
 
@@ -1182,6 +1358,9 @@ public partial class DashboardWindow : Window
         s.WindowLocked = ChkLockHud.IsChecked == true;
         s.HudAutoHide = ChkHudAutoHide.IsChecked == true;
         s.AutoCheckUpdates = ChkAutoUpdate.IsChecked == true;
+        s.HudHideFullscreen = ChkHudFsHide.IsChecked == true;
+        s.ReminderQuietFullscreen = ChkQuietFs.IsChecked == true;
+        s.ReminderQuietHours = ChkQuietHours.IsChecked == true;
         _engine.Save();
         _app.RefreshHudAppearance();
     }
@@ -1447,6 +1626,80 @@ public partial class DashboardWindow : Window
             MessageBox.Show(this, "备份失败：" + ex.Message, "KeyStep",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    private void ClickThrough_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _app.SetClickThrough(ChkClickThrough.IsChecked == true);
+    }
+
+    private void QuietTime_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        if (!TryParseHourMinute(QuietStart.Text, out int sh, out int sm) ||
+            !TryParseHourMinute(QuietEnd.Text, out int eh, out int em))
+        {
+            QuietStart.Text = _engine.Settings.ReminderQuietStart;
+            QuietEnd.Text = _engine.Settings.ReminderQuietEnd;
+            return;
+        }
+
+        var s = _engine.Settings;
+        s.ReminderQuietStart = $"{sh:00}:{sm:00}";
+        s.ReminderQuietEnd = $"{eh:00}:{em:00}";
+        QuietStart.Text = s.ReminderQuietStart;
+        QuietEnd.Text = s.ReminderQuietEnd;
+        _engine.Save();
+    }
+
+    private static bool TryParseHourMinute(string? text, out int hour, out int minute)
+    {
+        hour = minute = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var parts = text.Trim().Split(':');
+        if (parts.Length != 2) return false;
+        if (!int.TryParse(parts[0], out hour) || !int.TryParse(parts[1], out minute)) return false;
+        return hour is >= 0 and <= 23 && minute is >= 0 and <= 59;
+    }
+
+    private void Restore_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "选择要恢复的 KeyStep 备份 ZIP",
+            Filter = "KeyStep 备份 (*.zip)|*.zip",
+            InitialDirectory = BackupService.GetBackupDir(_app.DataDir)
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        var confirm = MessageBox.Show(this,
+            "恢复会用备份内容覆盖当前统计与设置。\n\n系统会先自动生成一份当前数据的安全备份，恢复完成后软件自动重启。\n\n确定继续吗？",
+            "恢复备份", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.OK) return;
+
+        // 先停掉定时落盘并保存最新内存，避免备份包/恢复过程中被后台写入打断。
+        _app.PrepareForRestore();
+
+        string safety;
+        try
+        {
+            safety = BackupService.CreateSafetyZip(_app.DataDir);
+            BackupService.RestoreZip(_app.DataDir, dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this,
+                "恢复失败：\n" + ex.Message + "\n\n软件将重启，可使用恢复前自动生成的安全包再次恢复。",
+                "KeyStep", MessageBoxButton.OK, MessageBoxImage.Warning);
+            _app.RestartAfterRestore();
+            return;
+        }
+
+        MessageBox.Show(this,
+            "恢复完成，软件即将重启。\n恢复前的安全备份已保存到：\n" + safety,
+            "KeyStep", MessageBoxButton.OK, MessageBoxImage.Information);
+        _app.RestartAfterRestore();
     }
 
     private void ExportDaily_Click(object sender, RoutedEventArgs e)

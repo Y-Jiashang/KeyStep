@@ -10,9 +10,9 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>KeyStep</AssemblyName>
     <RootNamespace>KeyStep</RootNamespace>
-    <Version>1.8.2</Version>
-    <AssemblyVersion>1.8.2.0</AssemblyVersion>
-    <FileVersion>1.8.2.0</FileVersion>
+    <Version>1.9.0</Version>
+    <AssemblyVersion>1.9.0.0</AssemblyVersion>
+    <FileVersion>1.9.0.0</FileVersion>
     <Product>KeyStep 键步</Product>
     <AssemblyTitle>KeyStep 键步</AssemblyTitle>
   </PropertyGroup>

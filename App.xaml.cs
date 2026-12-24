@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
@@ -23,6 +24,8 @@ public partial class App : Application
     private double _waterBaseActiveSec;
     private bool _waterArmed;
     private bool _exiting;
+    // 恢复备份场景：文件已被备份内容覆盖，退出时绝不能再用内存数据落盘。
+    private bool _skipPersistOnExit;
 
     public StatsEngine Engine =>
         _engine ?? throw new InvalidOperationException("引擎尚未初始化");
@@ -208,6 +211,42 @@ public partial class App : Application
         CheckWaterReminder();
     }
 
+    /// <summary>全屏应用或固定免打扰时段内静默健康提醒。</summary>
+    private static bool RemindersMuted(Settings s)
+    {
+        if (s.ReminderQuietFullscreen && FullScreenDetector.IsFullscreen())
+            return true;
+        if (s.ReminderQuietHours && InQuietHours(s.ReminderQuietStart, s.ReminderQuietEnd))
+            return true;
+        return false;
+    }
+
+    /// <summary>判断当前是否在 HH:mm 区间内；start&gt;end 时按跨夜处理，两端相等视为未设置。</summary>
+    private static bool InQuietHours(string? start, string? end)
+    {
+        if (!TryParseHourMinute(start, out int sh) || !TryParseHourMinute(end, out int eh) || sh == eh)
+            return false;
+
+        var now = DateTime.Now;
+        int cur = now.Hour * 60 + now.Minute;
+        return sh < eh
+            ? cur >= sh && cur < eh
+            : cur >= sh || cur < eh;
+    }
+
+    private static bool TryParseHourMinute(string? text, out int minutes)
+    {
+        minutes = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var parts = text.Split(':');
+        if (parts.Length < 2 ||
+            !int.TryParse(parts[0], out int h) ||
+            !int.TryParse(parts[1], out int m)) return false;
+        if (h is < 0 or > 23 || m is < 0 or > 59) return false;
+        minutes = h * 60 + m;
+        return true;
+    }
+
     private void CheckRestReminder()
     {
         var s = Engine.Settings;
@@ -218,6 +257,14 @@ public partial class App : Application
         }
 
         double active = Engine.Today.ActiveSec;
+
+        // 全屏演示或处于免打扰时段时顺延基准，静默期不累积、退出后不补弹。
+        if (RemindersMuted(s))
+        {
+            _restBaseActiveSec = active;
+            _restArmed = true;
+            return;
+        }
 
         // 刚开启 / 从暂停恢复 / 周期重置导致计数回退时，重新锚定。
         if (!_restArmed || active < _restBaseActiveSec)
@@ -246,6 +293,14 @@ public partial class App : Application
         }
 
         double active = Engine.Today.ActiveSec;
+
+        if (RemindersMuted(s))
+        {
+            _waterBaseActiveSec = active;
+            _waterArmed = true;
+            return;
+        }
+
         if (!_waterArmed || active < _waterBaseActiveSec)
         {
             _waterBaseActiveSec = active;
@@ -286,6 +341,87 @@ public partial class App : Application
         s.AutoStart = !s.AutoStart;
         AutoStart.Set(s.AutoStart);
         Engine.Save();
+    }
+
+    /// <summary>托盘菜单切换悬浮窗点击穿透；开启时提示唯一的恢复入口。</summary>
+    public void ToggleClickThrough()
+    {
+        bool on = !Engine.Settings.HudClickThrough;
+        SetClickThrough(on);
+        if (on)
+            _tray?.Notify("悬浮窗已开启点击穿透",
+                "鼠标会直接操作下方窗口；要拖动或展开悬浮窗时，右键托盘图标取消“点击穿透”。");
+    }
+
+    /// <summary>设置页/托盘统一写入穿透开关并立即应用到悬浮窗。</summary>
+    public void SetClickThrough(bool on)
+    {
+        Engine.Settings.HudClickThrough = on;
+        Engine.Save();
+        _hud?.ApplyClickThrough();
+    }
+
+    /// <summary>恢复备份后重启：先拉起新进程，再优雅落盘退出当前实例。</summary>
+    public void Restart()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = true
+                });
+            }
+        }
+        catch { }
+        ExitApp();
+    }
+
+    /// <summary>
+    /// 恢复备份前调用：停掉周期落盘定时器并把当前内存数据最后保存一次，
+    /// 让随后生成的安全包与磁盘数据保持静止、最新。
+    /// </summary>
+    public void PrepareForRestore()
+    {
+        _skipPersistOnExit = true;
+        _saveTimer?.Stop();
+        _periodicTimer?.Stop();
+        try { Engine.Save(); } catch { }
+    }
+
+    /// <summary>恢复完成后重启：延迟到本进程退出、单实例 Mutex 释放后再拉起，且退出不再落盘。</summary>
+    public void RestartAfterRestore()
+    {
+        ScheduleRelaunchAfterExit();
+        ExitApp();
+    }
+
+    private void ScheduleRelaunchAfterExit()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe)) return;
+
+            // 用系统自带 PowerShell 等待当前进程真正结束后再启动，避免单实例互斥导致新实例自杀。
+            string escaped = exe.Replace("'", "''");
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments =
+                    $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command " +
+                    $"\"Wait-Process -Id {Environment.ProcessId} -Timeout 20 -ErrorAction SilentlyContinue; " +
+                    $"Start-Process -FilePath '{escaped}'\"",
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            Process.Start(psi);
+        }
+        catch { }
     }
 
     public void SetMetric(string metric)
@@ -329,7 +465,7 @@ public partial class App : Application
 
         try
         {
-            Engine.Save();
+            if (!_skipPersistOnExit) Engine.Save();
             _hook?.Dispose();
             _tray?.Dispose();
 
@@ -344,7 +480,8 @@ public partial class App : Application
                 _dashboard.Close();
             }
 
-            _engine?.Dispose();
+            // 恢复备份时磁盘已是备份内容，Engine.Dispose 内部还会 Save，必须整体跳过。
+            if (!_skipPersistOnExit) _engine?.Dispose();
         }
         finally
         {
@@ -360,7 +497,7 @@ public partial class App : Application
             _periodicTimer?.Stop();
             _hook?.Dispose();
             _tray?.Dispose();
-            _engine?.Dispose();
+            if (!_skipPersistOnExit) _engine?.Dispose();
             _mutex?.ReleaseMutex();
             _mutex?.Dispose();
         }
