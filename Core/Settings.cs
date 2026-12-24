@@ -27,6 +27,15 @@ public sealed class Settings
     /// <summary>悬浮窗外观：dark=深色玻璃，light=浅色玻璃。</summary>
     public string HudTheme { get; set; } = "dark";
 
+    /// <summary>悬浮窗是否显示今日活跃时长。</summary>
+    public bool HudShowActive { get; set; } = false;
+
+    /// <summary>悬浮窗是否显示实时键速 KPM。</summary>
+    public bool HudShowKpm { get; set; } = false;
+
+    /// <summary>悬浮窗是否显示当前前台应用名。</summary>
+    public bool HudShowApp { get; set; } = false;
+
     /// <summary>是否开启久坐/休息提醒（按实际活跃时长计时）。</summary>
     public bool RestReminderEnabled { get; set; } = false;
 
@@ -38,18 +47,6 @@ public sealed class Settings
 
     /// <summary>连续活跃多少分钟后提醒喝水。</summary>
     public int WaterReminderMinutes { get; set; } = 60;
-
-    /// <summary>达成每日目标时是否弹出托盘通知（每个统计周期最多一次）。</summary>
-    public bool GoalNotifyEnabled { get; set; } = true;
-
-    /// <summary>是否开启每日自动备份（每天最多生成一份 ZIP）。</summary>
-    public bool AutoBackupEnabled { get; set; } = false;
-
-    /// <summary>自动备份保留份数，超出后删除最旧的。</summary>
-    public int AutoBackupKeep { get; set; } = 7;
-
-    /// <summary>最近一次自动备份日期 yyyy-MM-dd，用于每天最多备份一次。</summary>
-    public string? LastAutoBackupDate { get; set; }
 
     /// <summary>每日按键目标（0 表示不启用目标环）。</summary>
     public long DailyGoal { get; set; } = 3000;

@@ -20,6 +20,7 @@ public partial class DashboardWindow : Window
     private bool _ready;
     private bool _settingsDirty;
     private int _trendRange = 7;
+    private bool _appSortByTime = true;
 
     // 最大化前的窗口还原矩形
     private bool _maximized;
@@ -69,7 +70,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.2.0";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.3.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -119,6 +120,7 @@ public partial class DashboardWindow : Window
         PageOverview.Visibility = tag == "概览" ? Visibility.Visible : Visibility.Collapsed;
         PageTrend.Visibility = tag == "趋势" ? Visibility.Visible : Visibility.Collapsed;
         PageKeyboard.Visibility = tag == "键盘热力图" ? Visibility.Visible : Visibility.Collapsed;
+        PageShortcuts.Visibility = tag == "快捷键榜" ? Visibility.Visible : Visibility.Collapsed;
         PageApps.Visibility = tag == "应用统计" ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = tag == "设置" ? Visibility.Visible : Visibility.Collapsed;
 
@@ -127,7 +129,8 @@ public partial class DashboardWindow : Window
             "概览" => DateTime.Now.ToString("yyyy 年 M 月 d 日 dddd", new CultureInfo("zh-CN")),
             "趋势" => $"最近 {_trendRange} 天输入趋势",
             "键盘热力图" => "今日各键敲击分布，颜色越深次数越多",
-            "应用统计" => "按当前前台应用汇总，不记录输入内容",
+            "快捷键榜" => "今日最常用的组合键，仅统计 Ctrl / Alt / Win 组合",
+            "应用统计" => "按当前前台应用汇总操作量与活跃时长，不记录输入内容",
             "设置" => "计数口径、悬浮窗与数据管理",
             _ => ""
         };
@@ -138,6 +141,7 @@ public partial class DashboardWindow : Window
             EnsureKeyboardBuilt();
             UpdateHeatmap();
         }
+        if (tag == "快捷键榜") RenderShortcuts();
         if (tag == "应用统计") RenderApps();
     }
 
@@ -720,6 +724,13 @@ public partial class DashboardWindow : Window
 
     // ============ 应用 ============
 
+    private void AppSort_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _appSortByTime = AppSortTime.IsChecked == true;
+        RenderApps();
+    }
+
     private void RenderApps()
     {
         if (AppRanks == null) return;
@@ -727,26 +738,34 @@ public partial class DashboardWindow : Window
 
         bool enabled = _engine.Settings.TrackApps;
         EnableAppsBtn.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+        AppSortBar.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
 
         if (!enabled)
         {
             AppRanks.Children.Add(new TextBlock
             {
-                Text = "应用统计未开启。开启后按前台程序分别汇总按键与点击。",
+                Text = "应用统计未开启。开启后按前台程序分别汇总使用时长、按键与点击。",
                 FontSize = 12,
                 Foreground = Brush("#B0B0B7"),
-                Margin = new Thickness(0, 6, 0, 0)
+                Margin = new Thickness(0, 6, 0, 0),
+                TextWrapping = TextWrapping.Wrap
             });
             return;
         }
 
         var apps = _engine.Today.Apps?
-            .Select(kv => (Name: kv.Key, Key: kv.Value.Key, Click: kv.Value.Click, Total: kv.Value.Key + kv.Value.Click))
-            .OrderByDescending(x => x.Total)
+            .Select(kv => (Name: kv.Key, Key: kv.Value.Key, Click: kv.Value.Click,
+                           Ops: kv.Value.Key + kv.Value.Click, Sec: kv.Value.ActiveSec))
+            .ToList() ?? new List<(string, long, long, long, long)>();
+
+        // 主排序按所选口径；时长刚开启可能都为 0，用操作量兜底，避免顺序随机。
+        apps = (_appSortByTime
+                ? apps.OrderByDescending(a => a.Sec).ThenByDescending(a => a.Ops)
+                : apps.OrderByDescending(a => a.Ops).ThenByDescending(a => a.Sec))
             .Take(12)
             .ToList();
 
-        if (apps == null || apps.Count == 0)
+        if (apps.Count == 0)
         {
             AppRanks.Children.Add(new TextBlock
             {
@@ -758,11 +777,18 @@ public partial class DashboardWindow : Window
             return;
         }
 
-        long max = Math.Max(1, apps[0].Total);
+        long max = Math.Max(1, _appSortByTime ? apps[0].Sec : apps[0].Ops);
+        string barColor = _appSortByTime ? "#34C759" : "#7AB8FF";
+
         foreach (var a in apps)
         {
+            long metric = _appSortByTime ? a.Sec : a.Ops;
+            string detail = _appSortByTime
+                ? $"{FormatDuration(a.Sec)} · 键 {UiFormat.Compact(a.Key)} · 鼠 {UiFormat.Compact(a.Click)}"
+                : $"键 {UiFormat.Compact(a.Key)} · 鼠 {UiFormat.Compact(a.Click)} · {FormatDuration(a.Sec)}";
+
             var grid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -773,13 +799,13 @@ public partial class DashboardWindow : Window
                 Foreground = Brush("#3A3A3C"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 150
+                MaxWidth = 140
             };
             var pill = new Border
             {
                 Style = (Style)FindResource("Pill"),
                 Margin = new Thickness(0, 0, 12, 0),
-                MaxWidth = 176,
+                MaxWidth = 166,
                 Child = name,
                 ToolTip = a.Name
             };
@@ -787,10 +813,90 @@ public partial class DashboardWindow : Window
             grid.Children.Add(pill);
 
             var track = new Grid { Height = 8, Background = Brush("#F1F2F6"), VerticalAlignment = VerticalAlignment.Center };
-            double ratio = Math.Clamp(a.Total / (double)max, 0.02, 1);
+            double ratio = metric <= 0 ? 0 : Math.Clamp(metric / (double)max, 0.02, 1);
+            if (ratio > 0)
+            {
+                track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+                track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - ratio, GridUnitType.Star) });
+                var fill = new Border { Background = Brush(barColor), CornerRadius = new CornerRadius(4) };
+                Grid.SetColumn(fill, 0);
+                track.Children.Add(fill);
+            }
+            Grid.SetColumn(track, 1);
+            grid.Children.Add(track);
+
+            var num = new TextBlock
+            {
+                Text = detail,
+                FontSize = 11,
+                Foreground = Brush("#8E8E93"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Right,
+                MinWidth = 168
+            };
+            Grid.SetColumn(num, 2);
+            grid.Children.Add(num);
+
+            AppRanks.Children.Add(grid);
+        }
+    }
+
+    private void RenderShortcuts()
+    {
+        if (ShortcutRanks == null) return;
+        ShortcutRanks.Children.Clear();
+
+        var list = _engine.TopShortcuts(12);
+        if (list.Count == 0)
+        {
+            ShortcutRanks.Children.Add(new TextBlock
+            {
+                Text = "暂无组合键记录。试试 Ctrl+C、Ctrl+Z、Alt+Tab。",
+                FontSize = 12,
+                Foreground = Brush("#B0B0B7"),
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+            return;
+        }
+
+        long max = Math.Max(1, list[0].Count);
+        for (int i = 0; i < list.Count; i++)
+        {
+            var (name, count) = list[i];
+
+            var grid = new Grid { Margin = new Thickness(0, 0, 0, 11) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var nameTb = new TextBlock
+            {
+                Text = name,
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = Brush("#3A3A3C"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = name
+            };
+            Grid.SetColumn(nameTb, 0);
+            grid.Children.Add(nameTb);
+
+            var track = new Grid
+            {
+                Height = 6,
+                Background = Brush("#F4F5F8"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            double ratio = Math.Clamp(count / (double)max, 0.02, 1);
             track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
             track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - ratio, GridUnitType.Star) });
-            var fill = new Border { Background = Brush("#7AB8FF"), CornerRadius = new CornerRadius(4) };
+            var fill = new Border
+            {
+                Background = Brush(i == 0 ? "#0A84FF" : "#A9CBFF"),
+                CornerRadius = new CornerRadius(3)
+            };
             Grid.SetColumn(fill, 0);
             track.Children.Add(fill);
             Grid.SetColumn(track, 1);
@@ -798,17 +904,17 @@ public partial class DashboardWindow : Window
 
             var num = new TextBlock
             {
-                Text = $"键 {UiFormat.Compact(a.Key)} · 鼠 {UiFormat.Compact(a.Click)}",
+                Text = UiFormat.Compact(count),
                 FontSize = 11,
                 Foreground = Brush("#8E8E93"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextAlignment = TextAlignment.Right,
-                MinWidth = 110
+                MinWidth = 40
             };
             Grid.SetColumn(num, 2);
             grid.Children.Add(num);
 
-            AppRanks.Children.Add(grid);
+            ShortcutRanks.Children.Add(grid);
         }
     }
 
@@ -834,9 +940,9 @@ public partial class DashboardWindow : Window
         RestMinutes.Text = Math.Clamp(s.RestReminderMinutes <= 0 ? 45 : s.RestReminderMinutes, 1, 240).ToString();
         ChkWater.IsChecked = s.WaterReminderEnabled;
         WaterMinutes.Text = Math.Clamp(s.WaterReminderMinutes <= 0 ? 60 : s.WaterReminderMinutes, 1, 240).ToString();
-        ChkGoalNotify.IsChecked = s.GoalNotifyEnabled;
-        ChkBackup.IsChecked = s.AutoBackupEnabled;
-        BackupKeep.Text = Math.Clamp(s.AutoBackupKeep <= 0 ? 7 : s.AutoBackupKeep, 1, 50).ToString();
+        ChkHudActive.IsChecked = s.HudShowActive;
+        ChkHudKpm.IsChecked = s.HudShowKpm;
+        ChkHudApp.IsChecked = s.HudShowApp;
         ChkLockHud.IsChecked = s.WindowLocked;
         ChkAutoStart.IsChecked = s.AutoStart;
         OpacitySlider.Value = Math.Clamp(s.WindowOpacity, 0.3, 1);
@@ -861,6 +967,9 @@ public partial class DashboardWindow : Window
         s.TrackMouseDistance = ChkDistance.IsChecked == true;
         s.TrackApps = ChkApps.IsChecked == true;
         s.HudShowNetwork = ChkNet.IsChecked == true;
+        s.HudShowActive = ChkHudActive.IsChecked == true;
+        s.HudShowKpm = ChkHudKpm.IsChecked == true;
+        s.HudShowApp = ChkHudApp.IsChecked == true;
         s.WindowLocked = ChkLockHud.IsChecked == true;
         _engine.Save();
         _app.RefreshHudAppearance();
@@ -935,29 +1044,6 @@ public partial class DashboardWindow : Window
         _engine.Settings.WaterReminderMinutes = m;
         _engine.Save();
         if (_engine.Settings.WaterReminderEnabled) _app.ResetWaterBaseline();
-    }
-
-    private void GoalNotify_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        _engine.Settings.GoalNotifyEnabled = ChkGoalNotify.IsChecked == true;
-        _engine.Save();
-    }
-
-    private void AutoBackup_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        _engine.Settings.AutoBackupEnabled = ChkBackup.IsChecked == true;
-        _engine.Save();
-    }
-
-    private void BackupKeep_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!_ready) return;
-        int k = int.TryParse(BackupKeep.Text, out var v) ? Math.Clamp(v, 1, 50) : 7;
-        BackupKeep.Text = k.ToString();
-        _engine.Settings.AutoBackupKeep = k;
-        _engine.Save();
     }
 
     private void NumberOnly_PreviewTextInput(object sender, TextCompositionEventArgs e)

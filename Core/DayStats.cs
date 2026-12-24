@@ -33,6 +33,9 @@ public sealed class DayStats
     /// <summary>键码(VK) -> 次数。</summary>
     public Dictionary<int, long> KeyCounts { get; set; } = new();
 
+    /// <summary>组合快捷键显示名 -> 次数（如 Ctrl+C）。</summary>
+    public Dictionary<string, long> Shortcuts { get; set; } = new();
+
     /// <summary>前台进程名 -> 该应用内计数（仅在开启应用统计时填充）。</summary>
     public Dictionary<string, AppCount> Apps { get; set; } = new();
 }
@@ -42,6 +45,9 @@ public sealed class AppCount
 {
     public long Key { get; set; }
     public long Click { get; set; }
+
+    /// <summary>在该应用前台且用户处于活跃状态的累计秒数（心跳估算）。</summary>
+    public long ActiveSec { get; set; }
 }
 
 /// <summary>跨天累计总量（单独文件，避免每次汇总全部日期）。</summary>

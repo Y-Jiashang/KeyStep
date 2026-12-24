@@ -21,9 +21,6 @@ public partial class App : Application
     private bool _restArmed;
     private double _waterBaseActiveSec;
     private bool _waterArmed;
-    private string? _goalCycleKey;
-    private bool _goalNotified;
-    private bool _backupRunning;
     private bool _exiting;
 
     public StatsEngine Engine =>
@@ -106,8 +103,6 @@ public partial class App : Application
         _periodicTimer.Tick += (_, _) => RunPeriodicTasks();
         _periodicTimer.Start();
 
-        PrimeGoalState();
-
         // 调试/深链：KeyStep.exe --dashboard 启动时直接打开面板。
         if (e.Args.Any(a => string.Equals(a, "--dashboard", StringComparison.OrdinalIgnoreCase)))
             OpenDashboard();
@@ -149,11 +144,9 @@ public partial class App : Application
 
     private void RunPeriodicTasks()
     {
-        // 面板是否打开都不影响后台提醒与备份。
+        // 面板是否打开都不影响后台提醒。
         CheckRestReminder();
         CheckWaterReminder();
-        CheckGoalNotify();
-        CheckAutoBackup();
     }
 
     private void CheckRestReminder()
@@ -208,77 +201,6 @@ public partial class App : Application
                 $"已连续操作约 {minutes} 分钟，起身接杯水，顺便活动一下吧。");
             _waterBaseActiveSec = active;
         }
-    }
-
-    /// <summary>启动时若已经达成目标，不补弹通知，只把当前周期标记为已通知。</summary>
-    private void PrimeGoalState()
-    {
-        var s = Engine.Settings;
-        _goalCycleKey = GoalCycleKey(s.LastResetAt);
-        _goalNotified = s.GoalNotifyEnabled && s.DailyGoal > 0 &&
-                        Engine.Today.KeyTotal >= s.DailyGoal;
-    }
-
-    private void CheckGoalNotify()
-    {
-        var s = Engine.Settings;
-        if (!s.GoalNotifyEnabled || s.DailyGoal <= 0 || s.Paused) return;
-
-        string key = GoalCycleKey(s.LastResetAt);
-        if (key != _goalCycleKey)
-        {
-            // 跨天或周期重置开启了新周期，重新获得一次通知机会。
-            _goalCycleKey = key;
-            _goalNotified = false;
-        }
-
-        if (_goalNotified) return;
-
-        if (Engine.Today.KeyTotal >= s.DailyGoal)
-        {
-            _goalNotified = true;
-            _tray?.Notify("今日目标已达成",
-                $"今天已敲击 {Engine.Today.KeyTotal:N0} 次，完成 {s.DailyGoal:N0} 的目标，稳！");
-        }
-    }
-
-    private static string GoalCycleKey(string? lastResetAt) =>
-        DateTime.Now.ToString("yyyy-MM-dd") + "|" + (lastResetAt ?? "");
-
-    private void CheckAutoBackup()
-    {
-        var s = Engine.Settings;
-        if (!s.AutoBackupEnabled || _backupRunning || string.IsNullOrEmpty(DataDir)) return;
-
-        string today = DateTime.Now.ToString("yyyy-MM-dd");
-        if (s.LastAutoBackupDate == today) return;
-
-        string dir = DataDir;
-        int keep = Math.Clamp(s.AutoBackupKeep, 1, 50);
-
-        // 先同步落盘，再后台压缩，避免压缩到一半的内存数据。
-        try { Engine.Save(); } catch { }
-
-        _backupRunning = true;
-        s.LastAutoBackupDate = today;
-        try { Engine.Save(); } catch { }
-
-        Task.Run(() =>
-        {
-            try
-            {
-                BackupService.CreateAutoBackup(dir);
-                BackupService.PurgeOldAutoBackups(dir, keep);
-            }
-            catch (Exception ex)
-            {
-                LogError("AutoBackup", ex);
-            }
-            finally
-            {
-                _backupRunning = false;
-            }
-        });
     }
 
     public void TogglePause()

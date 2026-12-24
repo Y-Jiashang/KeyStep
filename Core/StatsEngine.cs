@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace KeyStep.Core;
 
 /// <summary>
@@ -22,6 +24,18 @@ public sealed class StatsEngine : IDisposable
     private readonly Queue<DateTime> _keyEvents = new();
     private DateTime? _lastInputAt;
 
+    // 应用时长心跳：上一次 2s 采样时刻
+    private DateTime? _lastAppTick;
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
+
+    private const int VkShift = 0x10;
+    private const int VkControl = 0x11;
+    private const int VkMenu = 0x12;
+    private const int VkLWin = 0x5B;
+    private const int VkRWin = 0x5C;
+
     public Settings Settings { get; }
     public DayStats Today { get; private set; }
     public LifetimeStats Lifetime { get; private set; }
@@ -39,6 +53,7 @@ public sealed class StatsEngine : IDisposable
         _appTimer = new Timer(_ =>
         {
             RefreshForegroundApp();
+            AccumulateAppTime();
             CheckAutoReset();
         }, null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
     }
@@ -66,6 +81,8 @@ public sealed class StatsEngine : IDisposable
             while (_keyEvents.Count > 0 && _keyEvents.Peek() < nowKey.AddSeconds(-60))
                 _keyEvents.Dequeue();
             _keyEvents.Enqueue(nowKey);
+
+            DetectShortcutLocked(vk);
 
             if (Settings.TrackApps && _currentApp != null)
             {
@@ -182,6 +199,83 @@ public sealed class StatsEngine : IDisposable
                 .Take(n)
                 .Select(kv => (KeyNames.Friendly(kv.Key), kv.Value))
                 .ToList();
+        }
+    }
+
+    /// <summary>最常用的前 N 个组合快捷键（名称, 次数）。</summary>
+    public List<(string Name, long Count)> TopShortcuts(int n)
+    {
+        lock (_gate)
+        {
+            return Today.Shortcuts
+                .OrderByDescending(kv => kv.Value)
+                .Take(n)
+                .Select(kv => (kv.Key, kv.Value))
+                .ToList();
+        }
+    }
+
+    /// <summary>当前前台进程名（悬浮窗展示用），未开启应用统计时也可读取最近一次采样。</summary>
+    public string? CurrentAppName
+    {
+        get { lock (_gate) { return _currentApp; } }
+    }
+
+    /// <summary>识别 Ctrl/Alt/Win 组合键并累计；单独 Shift 与修饰键自身不计。</summary>
+    private void DetectShortcutLocked(int vk)
+    {
+        // 主键本身是修饰键（含左右变体）时跳过。
+        if (vk is VkShift or VkControl or VkMenu or VkLWin or VkRWin
+            or >= 0xA0 and <= 0xA5)
+            return;
+
+        bool ctrl = IsPhysicalKeyDown(VkControl);
+        bool alt = IsPhysicalKeyDown(VkMenu);
+        bool shift = IsPhysicalKeyDown(VkShift);
+        bool win = IsPhysicalKeyDown(VkLWin) || IsPhysicalKeyDown(VkRWin);
+
+        // 仅 Shift 通常用于输入大写，不算快捷键；必须有 Ctrl/Alt/Win。
+        if (!ctrl && !alt && !win) return;
+
+        var parts = new List<string>(4);
+        if (ctrl) parts.Add("Ctrl");
+        if (alt) parts.Add("Alt");
+        if (shift) parts.Add("Shift");
+        if (win) parts.Add("Win");
+        parts.Add(KeyNames.Friendly(vk));
+
+        string name = string.Join("+", parts);
+        Today.Shortcuts.TryGetValue(name, out var c);
+        Today.Shortcuts[name] = c + 1;
+    }
+
+    private static bool IsPhysicalKeyDown(int vk) =>
+        (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>
+    /// 每 2s 采样一次应用时长：仅当未暂停、开启应用统计、有前台应用，
+    /// 且最近 120s 内存在输入时，才把该心跳计入对应应用，避免挂机虚增。
+    /// </summary>
+    private void AccumulateAppTime()
+    {
+        lock (_gate)
+        {
+            var now = DateTime.Now;
+            if (_lastAppTick is { } last)
+            {
+                double dt = (now - last).TotalSeconds;
+                if (dt is > 0 and <= 10 &&
+                    !Settings.Paused &&
+                    Settings.TrackApps &&
+                    !string.IsNullOrEmpty(_currentApp) &&
+                    _lastInputAt is { } inputAt &&
+                    (now - inputAt).TotalSeconds <= 120)
+                {
+                    var app = GetOrCreateAppLocked(_currentApp!);
+                    app.ActiveSec += (long)Math.Round(dt);
+                }
+            }
+            _lastAppTick = now;
         }
     }
 

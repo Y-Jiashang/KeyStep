@@ -32,6 +32,7 @@
         <SolidColorBrush x:Key="KeyIconBrush" Color="#DCE7FF"/>
         <SolidColorBrush x:Key="MouseIconBrush" Color="#C0CCDD"/>
         <SolidColorBrush x:Key="DividerBrush" Color="#22FFFFFF"/>
+        <SolidColorBrush x:Key="SubTextBrush" Color="#9AA4B2"/>
         <SolidColorBrush x:Key="DownArrowBrush" Color="#5AC8FA"/>
         <SolidColorBrush x:Key="DownTextBrush" Color="#BFE6FF"/>
         <SolidColorBrush x:Key="UpArrowBrush" Color="#30D158"/>
@@ -64,6 +65,19 @@
                            Foreground="{DynamicResource MouseTextBrush}" HorizontalAlignment="Right"
                            FontFamily="Segoe UI, Microsoft YaHei UI"/>
             </Grid>
+
+            <StackPanel x:Name="ExtraPanel" Margin="0,1,0,0" Visibility="Collapsed">
+                <TextBlock x:Name="ActiveText" FontSize="9.5" Margin="0,1"
+                           Foreground="{DynamicResource SubTextBrush}"
+                           FontFamily="Segoe UI, Microsoft YaHei UI"/>
+                <TextBlock x:Name="KpmText" FontSize="9.5" Margin="0,1"
+                           Foreground="{DynamicResource SubTextBrush}"
+                           FontFamily="Segoe UI, Microsoft YaHei UI"/>
+                <TextBlock x:Name="AppText" FontSize="9.5" Margin="0,1"
+                           TextTrimming="CharacterEllipsis" MaxWidth="96"
+                           Foreground="{DynamicResource SubTextBrush}"
+                           FontFamily="Segoe UI, Microsoft YaHei UI"/>
+            </StackPanel>
 
             <Border x:Name="NetDivider" Height="1" Margin="0,3,0,4"
                     Background="{DynamicResource DividerBrush}"/>

@@ -54,6 +54,7 @@ public partial class MiniHudWindow : Window
         _fadeTimer.Stop();
         Opacity = BaseOpacity();
         ApplyNetworkVisibility();
+        UpdateExtras();
         ApplyTheme();
     }
 
@@ -74,6 +75,7 @@ public partial class MiniHudWindow : Window
         SetBrush("KeyIconBrush", light ? "#2C2C2E" : "#DCE7FF");
         SetBrush("MouseIconBrush", light ? "#5A5A60" : "#C0CCDD");
         SetBrush("DividerBrush", light ? "#16000000" : "#22FFFFFF");
+        SetBrush("SubTextBrush", light ? "#6E6E73" : "#9AA4B2");
         SetBrush("DownArrowBrush", light ? "#0A84FF" : "#5AC8FA");
         SetBrush("DownTextBrush", light ? "#0A84FF" : "#BFE6FF");
         SetBrush("UpArrowBrush", light ? "#1F9D44" : "#30D158");
@@ -140,6 +142,54 @@ public partial class MiniHudWindow : Window
             DownText.Text = NetSpeedSampler.Format(down);
             UpText.Text = NetSpeedSampler.Format(up);
         }
+
+        UpdateExtras();
+    }
+
+    /// <summary>按设置刷新可选指标：活跃时长 / 实时键速 / 当前应用。</summary>
+    private void UpdateExtras()
+    {
+        var s = _engine.Settings;
+        var d = _engine.Today;
+
+        bool showActive = s.HudShowActive;
+        bool showKpm = s.HudShowKpm;
+        bool showApp = s.HudShowApp;
+
+        if (showActive)
+            ActiveText.Text = "活跃 " + FormatHudDuration(d.ActiveSec);
+        if (showKpm)
+            KpmText.Text = "键速 " + _engine.GetKeyPerMinute() + "/分";
+
+        string? app = null;
+        if (showApp)
+        {
+            app = _engine.CurrentAppName;
+            if (!string.IsNullOrWhiteSpace(app))
+            {
+                if (app.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    app = app[..^4];
+            }
+            else
+            {
+                app = null;
+            }
+        }
+
+        ActiveText.Visibility = showActive ? Visibility.Visible : Visibility.Collapsed;
+        KpmText.Visibility = showKpm ? Visibility.Visible : Visibility.Collapsed;
+        AppText.Visibility = showApp && app != null ? Visibility.Visible : Visibility.Collapsed;
+        if (app != null) AppText.Text = app;
+
+        bool any = showActive || showKpm || (showApp && app != null);
+        ExtraPanel.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static string FormatHudDuration(long sec)
+    {
+        if (sec < 60) return "<1m";
+        long m = sec / 60;
+        return m < 60 ? $"{m}m" : $"{m / 60}h {m % 60}m";
     }
 
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)

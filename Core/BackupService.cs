@@ -4,27 +4,16 @@ using System.IO.Compression;
 namespace KeyStep.Core;
 
 /// <summary>
-/// 数据备份：把数据目录里的 JSON 打成 ZIP。
-/// 备份输出目录 backups 位于数据目录内，但打包时显式排除，避免把历史备份层层压缩进去。
+/// 手动 ZIP 备份：把数据目录里的文件打成 ZIP。
+/// 若数据目录内存在 backups 子目录，打包时显式排除，避免把历史备份再次压缩进去。
 /// </summary>
 public static class BackupService
 {
     public const string BackupFolder = "backups";
-    private const string AutoPrefix = "KeyStep-auto-";
 
     public static string GetBackupDir(string dataDir) => Path.Combine(dataDir, BackupFolder);
 
-    /// <summary>生成一份自动备份，返回 ZIP 路径。调用方负责先落盘并在后台线程调用。</summary>
-    public static string CreateAutoBackup(string dataDir)
-    {
-        var dir = GetBackupDir(dataDir);
-        Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, $"{AutoPrefix}{DateTime.Now:yyyyMMdd-HHmmss}.zip");
-        CreateZip(dataDir, path);
-        return path;
-    }
-
-    /// <summary>把当前数据打包到用户指定路径（手动备份）。</summary>
+    /// <summary>把当前数据打包到用户指定路径。</summary>
     public static void CreateZipTo(string dataDir, string zipPath)
     {
         var full = Path.GetFullPath(zipPath);
@@ -66,27 +55,5 @@ public static class BackupService
             catch (IOException) { /* 文件被短暂独占，跳过该文件 */ }
             catch (UnauthorizedAccessException) { }
         }
-    }
-
-    /// <summary>仅保留最近 keep 份自动备份，删除更旧的；手动备份不处理。</summary>
-    public static void PurgeOldAutoBackups(string dataDir, int keep)
-    {
-        if (keep <= 0) return;
-        try
-        {
-            var dir = GetBackupDir(dataDir);
-            if (!Directory.Exists(dir)) return;
-
-            var old = Directory.GetFiles(dir, AutoPrefix + "*.zip")
-                .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
-                .Skip(keep)
-                .ToList();
-
-            foreach (var f in old)
-            {
-                try { File.Delete(f); } catch { }
-            }
-        }
-        catch { }
     }
 }

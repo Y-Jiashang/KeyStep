@@ -471,13 +471,15 @@
                            Content="趋势" Checked="Nav_Checked" Tag="趋势"/>
               <RadioButton x:Name="NavKeyboard" Style="{StaticResource NavItem}"
                            Content="键盘热力图" Checked="Nav_Checked" Tag="键盘热力图"/>
+              <RadioButton x:Name="NavShortcuts" Style="{StaticResource NavItem}"
+                           Content="快捷键榜" Checked="Nav_Checked" Tag="快捷键榜"/>
               <RadioButton x:Name="NavApps" Style="{StaticResource NavItem}"
                            Content="应用统计" Checked="Nav_Checked" Tag="应用统计"/>
               <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}"
                            Content="设置" Checked="Nav_Checked" Tag="设置"/>
             </StackPanel>
 
-            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.2.0" FontSize="10"
+            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.3.0" FontSize="10"
                        Foreground="#B0B0B7" Margin="20,0,0,16"/>
           </Grid>
         </Border>
@@ -706,16 +708,40 @@
               </Border>
             </StackPanel>
 
+            <!-- ============ 快捷键 ============ -->
+            <StackPanel x:Name="PageShortcuts" Visibility="Collapsed">
+              <Border Style="{StaticResource Card}">
+               <StackPanel>
+                <Grid Margin="0,0,0,6">
+                  <TextBlock Style="{StaticResource CardTitle}" Text="常用快捷键 Top 12" Margin="0"/>
+                </Grid>
+                <TextBlock Text="仅统计带 Ctrl / Alt / Win 的组合键（单独 Shift 不计），不记录输入的文字内容。"
+                           FontSize="11" Foreground="#A1A1A6" Margin="0,0,0,14"/>
+                <StackPanel x:Name="ShortcutRanks"/>
+               </StackPanel>
+              </Border>
+            </StackPanel>
+
             <!-- ============ 应用 ============ -->
             <StackPanel x:Name="PageApps" Visibility="Collapsed">
               <Border Style="{StaticResource Card}">
                <StackPanel>
                 <Grid Margin="0,0,0,12">
-                  <TextBlock Style="{StaticResource CardTitle}" Text="各应用输入排行" Margin="0"/>
-                  <Button x:Name="EnableAppsBtn" Style="{StaticResource PrimaryBtn}" HorizontalAlignment="Right"
-                          Content="开启应用统计" Click="EnableApps_Click" Visibility="Collapsed"/>
+                  <TextBlock Style="{StaticResource CardTitle}" Text="各应用使用排行" Margin="0"/>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Border x:Name="AppSortBar" Background="#EFEFF3" CornerRadius="8" Padding="2" Margin="0,0,10,0">
+                      <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="AppSortTime" Style="{StaticResource SegItem}" Content="按时长"
+                                     IsChecked="True" Checked="AppSort_Changed"/>
+                        <RadioButton x:Name="AppSortOps" Style="{StaticResource SegItem}" Content="按操作"
+                                     Checked="AppSort_Changed"/>
+                      </StackPanel>
+                    </Border>
+                    <Button x:Name="EnableAppsBtn" Style="{StaticResource PrimaryBtn}"
+                            Content="开启应用统计" Click="EnableApps_Click" Visibility="Collapsed"/>
+                  </StackPanel>
                 </Grid>
-                <TextBlock Text="仅记录前台进程名与该应用内的按键/点击次数，不记录输入内容。"
+                <TextBlock Text="仅记录前台进程名、活跃时长与该应用内的按键 / 点击次数，不记录输入内容。"
                            FontSize="11" Foreground="#A1A1A6" Margin="0,0,0,14"/>
                 <StackPanel x:Name="AppRanks"/>
                </StackPanel>
@@ -754,15 +780,6 @@
                     <CheckBox x:Name="ChkApps" Style="{StaticResource Switch}" HorizontalAlignment="Right"
                               VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
                   </Grid>
-                  <Border Height="1" Background="#F0F0F3"/>
-                  <Grid Height="52">
-                    <StackPanel VerticalAlignment="Center">
-                      <TextBlock Style="{StaticResource RowLabel}" Text="悬浮窗显示网速"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="在迷你悬浮窗中显示实时上行 / 下行速率"/>
-                    </StackPanel>
-                    <CheckBox x:Name="ChkNet" Style="{StaticResource Switch}" HorizontalAlignment="Right"
-                              VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
-                  </Grid>
                 </StackPanel>
               </Border>
 
@@ -784,6 +801,42 @@
                         <RadioButton x:Name="ThemeLight" Style="{StaticResource SegItem}" Content="浅色" Checked="Theme_Changed"/>
                       </StackPanel>
                     </Border>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="52">
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="显示实时网速"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="在迷你悬浮窗中显示上行 / 下行速率"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkNet" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="52">
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="显示活跃时长"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="展示今日实际操作时长，离开不计"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkHudActive" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="52">
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="显示实时键速"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="展示最近 60 秒每分钟按键数 KPM"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkHudKpm" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="52">
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="显示当前应用"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="展示当前前台程序名，需开启按应用统计"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkHudApp" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
                   </Grid>
                   <Border Height="1" Background="#F0F0F3"/>
                   <Grid Height="52">
@@ -833,34 +886,23 @@
               </Border>
 
               <TextBlock Text="每日目标" FontSize="12" FontWeight="SemiBold" Foreground="#6E6E73" Margin="4,2,0,8"/>
-              <Border Style="{StaticResource Card}" Padding="18,2">
-                <StackPanel>
-                  <Grid Height="60">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                      <TextBlock Style="{StaticResource RowLabel}" Text="键盘敲击目标"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="概览页显示目标完成环，填 0 关闭目标"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                      <TextBox x:Name="GoalBox" Style="{StaticResource AppleInput}" Width="110"
-                               TextAlignment="Right" PreviewTextInput="NumberOnly_PreviewTextInput"
-                               LostFocus="Goal_Changed"/>
-                      <TextBlock Text="次 / 天" FontSize="12" Foreground="#8E8E93" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                    </StackPanel>
-                  </Grid>
-                  <Border Height="1" Background="#F0F0F3"/>
-                  <Grid Height="52">
-                    <StackPanel VerticalAlignment="Center">
-                      <TextBlock Style="{StaticResource RowLabel}" Text="达成目标时通知"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="达成当日目标后弹出托盘提醒，每个统计周期最多一次"/>
-                    </StackPanel>
-                    <CheckBox x:Name="ChkGoalNotify" Style="{StaticResource Switch}" HorizontalAlignment="Right"
-                              VerticalAlignment="Center" Checked="GoalNotify_Changed" Unchecked="GoalNotify_Changed"/>
-                  </Grid>
-                </StackPanel>
+              <Border Style="{StaticResource Card}" Padding="18,14">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock Style="{StaticResource RowLabel}" Text="键盘敲击目标"/>
+                    <TextBlock Style="{StaticResource RowHint}" Text="概览页显示目标完成环，填 0 关闭目标"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBox x:Name="GoalBox" Style="{StaticResource AppleInput}" Width="110"
+                             TextAlignment="Right" PreviewTextInput="NumberOnly_PreviewTextInput"
+                             LostFocus="Goal_Changed"/>
+                    <TextBlock Text="次 / 天" FontSize="12" Foreground="#8E8E93" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Grid>
               </Border>
 
               <TextBlock Text="统计周期与重置" FontSize="12" FontWeight="SemiBold" Foreground="#6E6E73" Margin="4,2,0,8"/>
@@ -942,28 +984,7 @@
               <Border Style="{StaticResource Card}">
                 <StackPanel>
                   <TextBlock Text="所有数据仅保存在本机，不联网、不上传、不保存按键文本。"
-                             FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" Margin="0,0,0,10"/>
-
-                  <Border Height="1" Background="#F0F0F3"/>
-                  <Grid Height="58">
-                    <Grid.ColumnDefinitions>
-                      <ColumnDefinition Width="*"/>
-                      <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                      <TextBlock Style="{StaticResource RowLabel}" Text="自动备份"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="每天首次运行时生成一份 ZIP，保留最近若干份于数据目录 backups"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                      <TextBlock Text="保留" FontSize="12" Foreground="#8E8E93" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                      <TextBox x:Name="BackupKeep" Style="{StaticResource AppleInput}" Width="48" TextAlignment="Center"
-                               PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="BackupKeep_Changed"/>
-                      <TextBlock Text="份" FontSize="12" Foreground="#8E8E93" Margin="7,0,14,0" VerticalAlignment="Center"/>
-                      <CheckBox x:Name="ChkBackup" Style="{StaticResource Switch}" VerticalAlignment="Center"
-                                Checked="AutoBackup_Changed" Unchecked="AutoBackup_Changed"/>
-                    </StackPanel>
-                  </Grid>
-                  <Border Height="1" Background="#F0F0F3" Margin="0,0,0,16"/>
+                             FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" Margin="0,0,0,14"/>
 
                   <WrapPanel>
                     <Button x:Name="ExportDailyBtn" Style="{StaticResource PrimaryBtn}" Content="导出每日汇总"
