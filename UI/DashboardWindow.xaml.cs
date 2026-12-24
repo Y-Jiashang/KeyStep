@@ -1,0 +1,1115 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using KeyStep.Core;
+using Microsoft.Win32;
+
+namespace KeyStep.UI;
+
+public partial class DashboardWindow : Window
+{
+    private readonly App _app;
+    private readonly StatsEngine _engine;
+    private readonly DispatcherTimer _timer;
+    private bool _ready;
+    private bool _settingsDirty;
+    private int _trendRange = 7;
+
+    // 最大化前的窗口还原矩形
+    private bool _maximized;
+    private double _normLeft, _normTop, _normWidth, _normHeight;
+
+    private static readonly (long Threshold, string Name)[] Levels =
+    {
+        (0, "键盘萌新"),
+        (1_000, "初露锋芒"),
+        (10_000, "熟练打字"),
+        (50_000, "高速输入"),
+        (100_000, "键盘狂人"),
+        (500_000, "键步如飞"),
+        (1_000_000, "百万键传奇")
+    };
+
+    // 热力图键帽缓存：vk -> (底板, 文字)
+    private readonly Dictionary<int, (Border Bd, TextBlock Tb)> _keyCells = new();
+    private bool _keyboardBuilt;
+
+    private static readonly string[] MouseNames = { "左键", "右键", "中键", "侧键 X1", "侧键 X2" };
+    private static readonly string[] MouseColors = { "#0A84FF", "#5AC8FA", "#AF52DE", "#FF9500", "#FF3B30" };
+
+    public bool AllowClose { get; set; }
+
+    public DashboardWindow(App app)
+    {
+        _app = app;
+        _engine = app.Engine;
+
+        InitializeComponent();
+
+        VersionText.Text = "v" + GetVersion();
+        InitSettings();
+
+        HourCanvas.SizeChanged += (_, _) => { if (PageOverview.Visibility == Visibility.Visible) RenderOverview(); };
+        TrendCanvas.SizeChanged += (_, _) => { if (PageTrend.Visibility == Visibility.Visible) RenderTrend(); };
+
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _timer.Tick += (_, _) => OnTick();
+        _timer.Start();
+
+        _ready = true;
+        RefreshAll();
+    }
+
+    private static string GetVersion()
+    {
+        var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "0.3.0";
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!AllowClose)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        _timer.Stop();
+        if (_settingsDirty) _engine.Save();
+        base.OnClosing(e);
+    }
+
+    private void OnTick()
+    {
+        if (!IsVisible) return;
+
+        if (_settingsDirty)
+        {
+            _engine.Save();
+            _settingsDirty = false;
+        }
+
+        if (PageOverview.Visibility == Visibility.Visible) RenderOverview();
+        else if (PageApps.Visibility == Visibility.Visible) RenderApps();
+    }
+
+    public void RefreshAll()
+    {
+        RenderOverview();
+        RenderTrend();
+        RenderApps();
+        UpdateHeatmap();
+    }
+
+    // ============ 导航 ============
+
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+
+        var tag = (sender as RadioButton)?.Tag as string ?? "概览";
+        PageTitle.Text = tag;
+
+        PageOverview.Visibility = tag == "概览" ? Visibility.Visible : Visibility.Collapsed;
+        PageTrend.Visibility = tag == "趋势" ? Visibility.Visible : Visibility.Collapsed;
+        PageKeyboard.Visibility = tag == "键盘热力图" ? Visibility.Visible : Visibility.Collapsed;
+        PageApps.Visibility = tag == "应用统计" ? Visibility.Visible : Visibility.Collapsed;
+        PageSettings.Visibility = tag == "设置" ? Visibility.Visible : Visibility.Collapsed;
+
+        PageSubtitle.Text = tag switch
+        {
+            "概览" => DateTime.Now.ToString("yyyy 年 M 月 d 日 dddd", new CultureInfo("zh-CN")),
+            "趋势" => $"最近 {_trendRange} 天输入趋势",
+            "键盘热力图" => "今日各键敲击分布，颜色越深次数越多",
+            "应用统计" => "按当前前台应用汇总，不记录输入内容",
+            "设置" => "计数口径、悬浮窗与数据管理",
+            _ => ""
+        };
+
+        if (tag == "趋势") RenderTrend();
+        if (tag == "键盘热力图")
+        {
+            EnsureKeyboardBuilt();
+            UpdateHeatmap();
+        }
+        if (tag == "应用统计") RenderApps();
+    }
+
+    // ============ 概览 ============
+
+    private void RenderOverview()
+    {
+        var d = _engine.Today;
+        var life = _engine.Lifetime;
+
+        KpiKey.Text = UiFormat.Compact(d.KeyTotal);
+        KeySub.Text = $"累计 {UiFormat.Compact(life.KeyTotal)} 次";
+
+        KpiClick.Text = UiFormat.Compact(d.MouseTotal);
+        ClickSub.Text = $"左 {d.LeftClicks} · 右 {d.RightClicks} · 中 {d.MiddleClicks}";
+
+        KpiActive.Text = FormatDuration(d.ActiveSec);
+        KpiKpm.Text = _engine.GetKeyPerMinute().ToString();
+
+        DrawHourChart(d);
+        BuildMouseBars(d);
+        BuildTopKeys();
+        RenderExtras(d, life);
+    }
+
+    private void RenderExtras(DayStats d, LifetimeStats life)
+    {
+        // 每日目标环
+        long goal = _engine.Settings.DailyGoal;
+        double gp = goal > 0 ? Math.Clamp(d.KeyTotal / (double)goal, 0, 1) : 0;
+        const double ringR = 26;
+        double circumference = 2 * Math.PI * ringR;
+
+        GoalValue.Text = UiFormat.Compact(d.KeyTotal);
+        if (goal > 0)
+        {
+            GoalTotal.Text = "/ " + UiFormat.Compact(goal);
+            GoalHint.Text = gp >= 1 ? "目标已达成，稳！" : $"已完成 {gp * 100:0}%";
+            GoalHint.Foreground = Brush(gp >= 1 ? "#34C759" : "#0A84FF");
+            GoalPercent.Text = $"{gp * 100:0}%";
+        }
+        else
+        {
+            GoalTotal.Text = "目标未开启";
+            GoalHint.Text = "在设置中设置每日目标";
+            GoalHint.Foreground = Brush("#A1A1A6");
+            GoalPercent.Text = "—";
+        }
+        GoalRing.StrokeDashArray = new DoubleCollection(new[] { circumference * gp, circumference });
+
+        // 鼠标里程（按 96 DPI 估算物理长度）与滚轮
+        if (!_engine.Settings.TrackMouseDistance)
+        {
+            MoveValue.Text = "—";
+            MoveUnit.Text = "未统计";
+        }
+        else
+        {
+            double cm = d.MovePx * 2.54 / 96.0;
+            if (cm >= 100_000) // 1 km = 100000 cm
+            {
+                MoveValue.Text = (cm / 100_000).ToString("0.00");
+                MoveUnit.Text = "km";
+            }
+            else if (cm >= 100)
+            {
+                MoveValue.Text = (cm / 100).ToString("0.0");
+                MoveUnit.Text = "m";
+            }
+            else
+            {
+                MoveValue.Text = cm.ToString("0");
+                MoveUnit.Text = "cm";
+            }
+        }
+
+        // 旧版本滚轮按净滚动累计可能为负，展示时取绝对值。
+        WheelValue.Text = $"滚轮 {UiFormat.Compact(Math.Abs(d.Wheel))} 格";
+
+        // 里程碑段位
+        long total = life.KeyTotal;
+        int idx = 0;
+        for (int i = 0; i < Levels.Length; i++)
+            if (total >= Levels[i].Threshold) idx = i;
+
+        var (curThreshold, curName) = Levels[idx];
+        LevelName.Text = curName;
+
+        if (idx >= Levels.Length - 1)
+        {
+            LevelScale.ScaleX = 1;
+            LevelHint.Text = "已达最高段位";
+        }
+        else
+        {
+            var (nextThreshold, nextName) = Levels[idx + 1];
+            double lp = Math.Clamp((total - curThreshold) / (double)(nextThreshold - curThreshold), 0, 1);
+            LevelScale.ScaleX = lp;
+            LevelHint.Text = $"距「{nextName}」还需 {UiFormat.Compact(nextThreshold - total)} 键";
+        }
+    }
+
+    private void DrawHourChart(DayStats d)
+    {
+        var c = HourCanvas;
+        c.Children.Clear();
+
+        bool empty = true;
+        for (int i = 0; i < 24; i++)
+        {
+            if ((d.HourKeys?[i] ?? 0) > 0 || (d.HourClicks?[i] ?? 0) > 0)
+            {
+                empty = false;
+                break;
+            }
+        }
+        HourEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+
+        double w = c.ActualWidth > 10 ? c.ActualWidth : 760;
+        double h = 130;
+        double top = 12, bottom = 24;
+        double chartH = h - top - bottom;
+
+        long max = 1;
+        for (int i = 0; i < 24; i++) max = Math.Max(max, d.HourKeys?[i] ?? 0);
+
+        double slot = w / 24.0;
+        double barW = Math.Min(14, slot * 0.56);
+        int curHour = DateTime.Now.Hour;
+
+        for (int i = 0; i < 24; i++)
+        {
+            long v = d.HourKeys?[i] ?? 0;
+            double x = i * slot + (slot - barW) / 2;
+
+            if (v > 0)
+            {
+                double bh = Math.Max(3, chartH * v / max);
+                double y = top + chartH - bh;
+
+                var fill = i == curHour ? ColorFrom("#0A84FF") : ColorFrom("#D8E5FB");
+                var bar = new Rectangle
+                {
+                    Width = barW,
+                    Height = bh,
+                    RadiusX = 3,
+                    RadiusY = 3,
+                    Fill = new SolidColorBrush(fill)
+                };
+                Canvas.SetLeft(bar, x);
+                Canvas.SetTop(bar, y);
+                bar.ToolTip = $"{i}:00 - {i + 1}:00　键盘 {v} 次，点击 {d.HourClicks?[i] ?? 0} 次";
+                c.Children.Add(bar);
+            }
+
+            if (i % 6 == 0)
+            {
+                var lbl = new TextBlock
+                {
+                    Text = i.ToString(),
+                    FontSize = 10,
+                    Foreground = Brush("#A1A1A6")
+                };
+                Canvas.SetLeft(lbl, x - 2);
+                Canvas.SetTop(lbl, h - 18);
+                c.Children.Add(lbl);
+            }
+        }
+    }
+
+    private void BuildMouseBars(DayStats d)
+    {
+        MouseBars.Children.Clear();
+        long[] vals = { d.LeftClicks, d.RightClicks, d.MiddleClicks, d.X1Clicks, d.X2Clicks };
+        long max = Math.Max(1, vals.Max());
+
+        for (int i = 0; i < 5; i++)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 0, 0, 13) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var name = new TextBlock
+            {
+                Text = MouseNames[i],
+                FontSize = 12,
+                Foreground = Brush("#3A3A3C"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(name, 0);
+            grid.Children.Add(name);
+
+            var track = new Grid
+            {
+                Height = 8,
+                Background = Brush("#F1F2F6"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            track.ClipToBounds = true;
+            Grid.SetColumn(track, 1);
+
+            double ratio = Math.Clamp(vals[i] / (double)max, 0, 1);
+            if (ratio > 0)
+            {
+                track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+                track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - ratio, GridUnitType.Star) });
+                var fill = new Border
+                {
+                    Background = Brush(MouseColors[i]),
+                    CornerRadius = new CornerRadius(4)
+                };
+                Grid.SetColumn(fill, 0);
+                track.Children.Add(fill);
+            }
+            grid.Children.Add(track);
+
+            var num = new TextBlock
+            {
+                Text = UiFormat.Compact(vals[i]),
+                FontSize = 11,
+                Foreground = Brush("#8E8E93"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Right,
+                MinWidth = 44
+            };
+            Grid.SetColumn(num, 2);
+            grid.Children.Add(num);
+
+            MouseBars.Children.Add(grid);
+        }
+    }
+
+    private void BuildTopKeys()
+    {
+        KeyRanks.Children.Clear();
+        var top = _engine.TopKeys(10);
+
+        if (top.Count == 0)
+        {
+            KeyRanks.Children.Add(new TextBlock
+            {
+                Text = "今天还没有按键记录",
+                FontSize = 12,
+                Foreground = Brush("#B0B0B7"),
+                Margin = new Thickness(0, 8, 0, 0)
+            });
+            return;
+        }
+
+        long max = Math.Max(1, top[0].Count);
+        for (int i = 0; i < top.Count; i++)
+        {
+            var (name, count) = top[i];
+
+            var grid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var nameTb = new TextBlock
+            {
+                Text = $"{i + 1}. {name}",
+                FontSize = 12,
+                Foreground = Brush("#3A3A3C"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = name
+            };
+            Grid.SetColumn(nameTb, 0);
+            grid.Children.Add(nameTb);
+
+            var track = new Grid
+            {
+                Height = 6,
+                Background = Brush("#F4F5F8"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            double ratio = Math.Clamp(count / (double)max, 0.02, 1);
+            track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+            track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - ratio, GridUnitType.Star) });
+            var fill = new Border
+            {
+                Background = Brush(i == 0 ? "#0A84FF" : "#A9CBFF"),
+                CornerRadius = new CornerRadius(3)
+            };
+            Grid.SetColumn(fill, 0);
+            track.Children.Add(fill);
+            Grid.SetColumn(track, 1);
+            grid.Children.Add(track);
+
+            var num = new TextBlock
+            {
+                Text = UiFormat.Compact(count),
+                FontSize = 11,
+                Foreground = Brush("#8E8E93"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Right,
+                MinWidth = 40
+            };
+            Grid.SetColumn(num, 2);
+            grid.Children.Add(num);
+
+            KeyRanks.Children.Add(grid);
+        }
+    }
+
+    // ============ 趋势 ============
+
+    private void Range_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _trendRange = Btn30.IsChecked == true ? 30 : 7;
+        PageSubtitle.Text = $"最近 {_trendRange} 天输入趋势";
+        RenderTrend();
+    }
+
+    private void RenderLongTerm()
+    {
+        var all = _engine.AllDays();
+
+        bool IsActive(DayStats d) => d.KeyTotal + d.MouseTotal > 0;
+
+        var activeDates = all
+            .Where(IsActive)
+            .Select(d => DateTime.TryParse(d.Date, out var dt) ? dt.Date : DateTime.MinValue)
+            .Where(dt => dt != DateTime.MinValue)
+            .ToHashSet();
+
+        // 连续天数：今天还没记录时，从昨天往前数，不把“今天尚未操作”判为断签。
+        var cursor = DateTime.Today;
+        if (!activeDates.Contains(cursor)) cursor = cursor.AddDays(-1);
+        int streak = 0;
+        while (activeDates.Contains(cursor))
+        {
+            streak++;
+            cursor = cursor.AddDays(-1);
+        }
+
+        StreakValue.Text = streak.ToString();
+        StreakHint.Text = streak > 0 ? $"已连续记录 {streak} 天，继续保持" : "今天开始记录第一天";
+
+        long sum30 = _engine.RecentDays(30).Sum(d => d.KeyTotal);
+        AvgValue.Text = UiFormat.Compact((long)Math.Round(sum30 / 30.0));
+
+        var best = all
+            .Where(d => d.KeyTotal > 0)
+            .OrderByDescending(d => d.KeyTotal)
+            .FirstOrDefault();
+        if (best != null)
+        {
+            BestValue.Text = UiFormat.Compact(best.KeyTotal);
+            BestHint.Text = DateTime.TryParse(best.Date, out var bd)
+                ? bd.ToString("M月d日") + " 创下的纪录"
+                : best.Date;
+        }
+        else
+        {
+            BestValue.Text = "0";
+            BestHint.Text = "暂无记录";
+        }
+    }
+
+    private void RenderTrend()
+    {
+        if (TrendCanvas == null) return;
+        RenderLongTerm();
+        var c = TrendCanvas;
+        c.Children.Clear();
+
+        var days = _engine.RecentDays(_trendRange);
+        double w = c.ActualWidth > 10 ? c.ActualWidth : 820;
+        double h = 250;
+        double top = 16, bottom = 28;
+        double chartH = h - top - bottom;
+
+        long max = 1;
+        long sumKey = 0, sumClick = 0;
+        foreach (var d in days)
+        {
+            max = Math.Max(max, Math.Max(d.KeyTotal, d.MouseTotal));
+            sumKey += d.KeyTotal;
+            sumClick += d.MouseTotal;
+        }
+
+        // 网格线
+        for (int g = 0; g <= 3; g++)
+        {
+            double y = top + chartH * g / 3.0;
+            var line = new Line
+            {
+                X1 = 0, X2 = w, Y1 = y, Y2 = y,
+                Stroke = Brush("#F0F1F5"),
+                StrokeThickness = 1
+            };
+            c.Children.Add(line);
+
+            long val = (long)(max * (3 - g) / 3.0);
+            var lbl = new TextBlock
+            {
+                Text = UiFormat.Compact(val),
+                FontSize = 10,
+                Foreground = Brush("#B0B0B7")
+            };
+            Canvas.SetLeft(lbl, 0);
+            Canvas.SetTop(lbl, y - 14);
+            c.Children.Add(lbl);
+        }
+
+        double plotLeft = 44;
+        double plotW = w - plotLeft;
+        int n = days.Count;
+        double slot = plotW / n;
+        double barW = Math.Min(11, slot * 0.30);
+
+        for (int i = 0; i < n; i++)
+        {
+            var d = days[i];
+            double cx = plotLeft + i * slot + slot / 2;
+
+            AddTrendBar(c, d.KeyTotal, cx - barW - 1, barW, top, chartH, "#0A84FF", max, d.Date + " 键盘");
+            AddTrendBar(c, d.MouseTotal, cx + 1, barW, top, chartH, "#9CC4FF", max, d.Date + " 点击");
+
+            bool showLabel = _trendRange == 7 || i % 5 == 0 || i == n - 1;
+            if (showLabel)
+            {
+                var dt = DateTime.Parse(d.Date);
+                var lbl = new TextBlock
+                {
+                    Text = $"{dt.Month}/{dt.Day}",
+                    FontSize = 10,
+                    Foreground = Brush("#A1A1A6")
+                };
+                Canvas.SetLeft(lbl, cx - 14);
+                Canvas.SetTop(lbl, h - 20);
+                c.Children.Add(lbl);
+            }
+        }
+
+        int activeDays = days.Count(x => x.KeyTotal + x.MouseTotal > 0);
+        long avg = activeDays > 0 ? sumKey / activeDays : 0;
+        var peak = days.OrderByDescending(x => x.KeyTotal).FirstOrDefault();
+        TrendSummary.Text =
+            $"键盘共 {UiFormat.Compact(sumKey)} 次 · 点击 {UiFormat.Compact(sumClick)} 次 · " +
+            $"活跃日均 {UiFormat.Compact(avg)} 次" +
+            (peak != null && peak.KeyTotal > 0 ? $" · 峰值 {peak.Date}（{UiFormat.Compact(peak.KeyTotal)}）" : "");
+    }
+
+    private static void AddTrendBar(Canvas c, long value, double x, double barW,
+        double top, double chartH, string color, long max, string tip)
+    {
+        double bh = value == 0 ? 2 : Math.Max(3, chartH * value / max);
+        var bar = new Rectangle
+        {
+            Width = barW,
+            Height = bh,
+            RadiusX = 3,
+            RadiusY = 3,
+            Fill = new SolidColorBrush(ColorFrom(color))
+        };
+        Canvas.SetLeft(bar, x);
+        Canvas.SetTop(bar, top + chartH - bh);
+        bar.ToolTip = $"{tip}：{value:N0}";
+        c.Children.Add(bar);
+    }
+
+    // ============ 键盘热力图 ============
+
+    private void EnsureKeyboardBuilt()
+    {
+        if (_keyboardBuilt) return;
+        _keyboardBuilt = true;
+
+        // (显示名, VK, 宽度单位)
+        (string Label, int Vk, double W)[][] rows =
+        {
+            new (string, int, double)[]
+            {
+                ("`",0xC0,1), ("1",0x31,1), ("2",0x32,1), ("3",0x33,1), ("4",0x34,1),
+                ("5",0x35,1), ("6",0x36,1), ("7",0x37,1), ("8",0x38,1), ("9",0x39,1),
+                ("0",0x30,1), ("-",0xBD,1), ("=",0xBB,1), ("退格",0x08,2)
+            },
+            new (string, int, double)[]
+            {
+                ("Tab",0x09,1.5), ("Q",0x51,1), ("W",0x57,1), ("E",0x45,1), ("R",0x52,1),
+                ("T",0x54,1), ("Y",0x59,1), ("U",0x55,1), ("I",0x49,1), ("O",0x4F,1),
+                ("P",0x50,1), ("[",0xDB,1), ("]",0xDD,1), ("\\",0xDC,1.5)
+            },
+            new (string, int, double)[]
+            {
+                ("Caps",0x14,1.75), ("A",0x41,1), ("S",0x53,1), ("D",0x44,1), ("F",0x46,1),
+                ("G",0x47,1), ("H",0x48,1), ("J",0x4A,1), ("K",0x4B,1), ("L",0x4C,1),
+                (";",0xBA,1), ("'",0xDE,1), ("回车",0x0D,2.25)
+            },
+            new (string, int, double)[]
+            {
+                ("Shift",0xA0,2.25), ("Z",0x5A,1), ("X",0x58,1), ("C",0x43,1), ("V",0x56,1),
+                ("B",0x42,1), ("N",0x4E,1), ("M",0x4D,1), (",",0xBC,1), (".",0xBE,1),
+                ("/",0xBF,1), ("Shift",0xA1,2.75)
+            },
+            new (string, int, double)[]
+            {
+                ("Ctrl",0xA2,1.25), ("Win",0x5B,1.25), ("Alt",0xA4,1.25), ("",0x20,6.25),
+                ("Alt",0xA5,1.25), ("Win",0x5C,1.25), ("Menu",0x5D,1.25), ("Ctrl",0xA3,1.25)
+            }
+        };
+
+        const double U = 40, H = 38, Gap = 5;
+
+        KeyboardHost.Children.Clear();
+        foreach (var row in rows)
+        {
+            var panel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, Gap)
+            };
+
+            foreach (var (label, vk, w) in row)
+            {
+                double kw = U * w + Gap * (w - 1);
+                var tb = new TextBlock
+                {
+                    Text = label,
+                    FontSize = label.Length > 2 ? 10 : 12,
+                    Foreground = Brush("#3A3A3C"),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var bd = new Border
+                {
+                    Width = kw,
+                    Height = H,
+                    CornerRadius = new CornerRadius(7),
+                    Background = Brush("#F1F2F6"),
+                    Margin = new Thickness(0, 0, Gap, 0),
+                    Child = tb
+                };
+                bd.ToolTip = $"{(string.IsNullOrEmpty(label) ? "空格" : label)}　0 次";
+                panel.Children.Add(bd);
+                _keyCells[vk] = (bd, tb);
+            }
+
+            KeyboardHost.Children.Add(panel);
+        }
+    }
+
+    private void UpdateHeatmap()
+    {
+        if (!_keyboardBuilt) return;
+
+        var counts = _engine.Today.KeyCounts;
+        long max = 1;
+        foreach (var v in counts.Values) max = Math.Max(max, v);
+
+        var zero = ColorFrom("#F1F2F6");
+        var low = ColorFrom("#D7E6FF");
+        var high = ColorFrom("#0A84FF");
+
+        foreach (var (vk, (bd, tb)) in _keyCells)
+        {
+            long count = counts != null && counts.TryGetValue(vk, out var c) ? c : 0;
+            double t = count <= 0 ? 0 : Math.Sqrt(count / (double)max);
+
+            Color col = t <= 0.35
+                ? Lerp(zero, low, t / 0.35)
+                : Lerp(low, high, (t - 0.35) / 0.65);
+
+            bd.Background = new SolidColorBrush(col);
+            tb.Foreground = new SolidColorBrush(t > 0.55 ? Colors.White : ColorFrom("#3A3A3C"));
+
+            string label = tb.Text;
+            if (string.IsNullOrEmpty(label)) label = "空格";
+            bd.ToolTip = $"{label}　{count:N0} 次";
+        }
+    }
+
+    // ============ 应用 ============
+
+    private void RenderApps()
+    {
+        if (AppRanks == null) return;
+        AppRanks.Children.Clear();
+
+        bool enabled = _engine.Settings.TrackApps;
+        EnableAppsBtn.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+
+        if (!enabled)
+        {
+            AppRanks.Children.Add(new TextBlock
+            {
+                Text = "应用统计未开启。开启后按前台程序分别汇总按键与点击。",
+                FontSize = 12,
+                Foreground = Brush("#B0B0B7"),
+                Margin = new Thickness(0, 6, 0, 0)
+            });
+            return;
+        }
+
+        var apps = _engine.Today.Apps?
+            .Select(kv => (Name: kv.Key, Key: kv.Value.Key, Click: kv.Value.Click, Total: kv.Value.Key + kv.Value.Click))
+            .OrderByDescending(x => x.Total)
+            .Take(12)
+            .ToList();
+
+        if (apps == null || apps.Count == 0)
+        {
+            AppRanks.Children.Add(new TextBlock
+            {
+                Text = "暂无数据，使用一段时间后这里会出现各应用排行。",
+                FontSize = 12,
+                Foreground = Brush("#B0B0B7"),
+                Margin = new Thickness(0, 6, 0, 0)
+            });
+            return;
+        }
+
+        long max = Math.Max(1, apps[0].Total);
+        foreach (var a in apps)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var name = new TextBlock
+            {
+                Text = a.Name,
+                FontSize = 12,
+                Foreground = Brush("#3A3A3C"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 150
+            };
+            var pill = new Border
+            {
+                Style = (Style)FindResource("Pill"),
+                Margin = new Thickness(0, 0, 12, 0),
+                MaxWidth = 176,
+                Child = name,
+                ToolTip = a.Name
+            };
+            Grid.SetColumn(pill, 0);
+            grid.Children.Add(pill);
+
+            var track = new Grid { Height = 8, Background = Brush("#F1F2F6"), VerticalAlignment = VerticalAlignment.Center };
+            double ratio = Math.Clamp(a.Total / (double)max, 0.02, 1);
+            track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+            track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - ratio, GridUnitType.Star) });
+            var fill = new Border { Background = Brush("#7AB8FF"), CornerRadius = new CornerRadius(4) };
+            Grid.SetColumn(fill, 0);
+            track.Children.Add(fill);
+            Grid.SetColumn(track, 1);
+            grid.Children.Add(track);
+
+            var num = new TextBlock
+            {
+                Text = $"键 {UiFormat.Compact(a.Key)} · 鼠 {UiFormat.Compact(a.Click)}",
+                FontSize = 11,
+                Foreground = Brush("#8E8E93"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Right,
+                MinWidth = 110
+            };
+            Grid.SetColumn(num, 2);
+            grid.Children.Add(num);
+
+            AppRanks.Children.Add(grid);
+        }
+    }
+
+    private void EnableApps_Click(object sender, RoutedEventArgs e)
+    {
+        _engine.Settings.TrackApps = true;
+        _engine.Save();
+        RenderApps();
+    }
+
+    // ============ 设置 ============
+
+    private void InitSettings()
+    {
+        var s = _engine.Settings;
+        ChkRepeat.IsChecked = s.CountKeyRepeat;
+        ChkDistance.IsChecked = s.TrackMouseDistance;
+        ChkApps.IsChecked = s.TrackApps;
+        ChkNet.IsChecked = s.HudShowNetwork;
+        if (s.HudTheme == "light") ThemeLight.IsChecked = true;
+        else ThemeDark.IsChecked = true;
+        ChkRest.IsChecked = s.RestReminderEnabled;
+        RestMinutes.Text = Math.Clamp(s.RestReminderMinutes <= 0 ? 45 : s.RestReminderMinutes, 1, 240).ToString();
+        ChkLockHud.IsChecked = s.WindowLocked;
+        ChkAutoStart.IsChecked = s.AutoStart;
+        OpacitySlider.Value = Math.Clamp(s.WindowOpacity, 0.3, 1);
+        OpacityValue.Text = $"{OpacitySlider.Value * 100:0}%";
+        if (s.TrayMetric == "lifetime") MetricLife.IsChecked = true;
+        else MetricToday.IsChecked = true;
+
+        GoalBox.Text = (s.DailyGoal > 0 ? s.DailyGoal : 0).ToString();
+        long mins = s.AutoResetMinutes;
+        ResetDays.Text = (mins / 1440).ToString();
+        ResetHours.Text = (mins % 1440 / 60).ToString();
+        ResetMinutes.Text = (mins % 60).ToString();
+
+        DataPathText.Text = "数据目录：" + _app.DataDir;
+    }
+
+    private void Setting_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var s = _engine.Settings;
+        s.CountKeyRepeat = ChkRepeat.IsChecked == true;
+        s.TrackMouseDistance = ChkDistance.IsChecked == true;
+        s.TrackApps = ChkApps.IsChecked == true;
+        s.HudShowNetwork = ChkNet.IsChecked == true;
+        s.WindowLocked = ChkLockHud.IsChecked == true;
+        _engine.Save();
+        _app.RefreshHudAppearance();
+    }
+
+    private void AutoStart_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        bool on = ChkAutoStart.IsChecked == true;
+        _engine.Settings.AutoStart = on;
+        AutoStart.Set(on);
+        _engine.Save();
+    }
+
+    private void Opacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_ready) return;
+        OpacityValue.Text = $"{e.NewValue * 100:0}%";
+        _engine.Settings.WindowOpacity = e.NewValue;
+        _app.RefreshHudAppearance();
+        _settingsDirty = true;
+    }
+
+    private void Metric_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.TrayMetric = MetricLife.IsChecked == true ? "lifetime" : "today";
+        _engine.Save();
+    }
+
+    private void Theme_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.HudTheme = ThemeLight.IsChecked == true ? "light" : "dark";
+        _engine.Save();
+        _app.RefreshHudAppearance();
+    }
+
+    private void Rest_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        bool on = ChkRest.IsChecked == true;
+        _engine.Settings.RestReminderEnabled = on;
+        _engine.Save();
+        if (on) _app.ResetRestBaseline();
+    }
+
+    private void RestMinutes_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        int m = int.TryParse(RestMinutes.Text, out var v) ? Math.Clamp(v, 1, 240) : 45;
+        RestMinutes.Text = m.ToString();
+        _engine.Settings.RestReminderMinutes = m;
+        _engine.Save();
+        if (_engine.Settings.RestReminderEnabled) _app.ResetRestBaseline();
+    }
+
+    private void NumberOnly_PreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        e.Handled = !e.Text.All(char.IsDigit);
+    }
+
+    private void Goal_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.DailyGoal = long.TryParse(GoalBox.Text, out var g) ? Math.Max(0, g) : 0;
+        _engine.Save();
+        RenderOverview();
+    }
+
+    private void ResetInterval_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+
+        long d = ParseNum(ResetDays.Text);
+        long h = ParseNum(ResetHours.Text);
+        long m = ParseNum(ResetMinutes.Text);
+        long total = d * 1440 + h * 60 + m;
+
+        var s = _engine.Settings;
+        bool wasOff = s.AutoResetMinutes <= 0;
+        s.AutoResetMinutes = total;
+
+        // 从关闭变为开启时，以当前时间作为计时起点，避免立刻触发。
+        if (total > 0 && (wasOff || string.IsNullOrWhiteSpace(s.LastResetAt)))
+            s.LastResetAt = DateTime.Now.ToString("o");
+
+        _engine.Save();
+    }
+
+    private static long ParseNum(string? text) =>
+        long.TryParse(text, out var v) ? Math.Max(0, v) : 0;
+
+    private void ResetCycle_Click(object sender, RoutedEventArgs e)
+    {
+        var r = MessageBox.Show(this,
+            "将把当前周期计数清零并重新计时。\n清零前会自动归档一份快照，累计总量和历史记录保留。\n确定开始新周期吗？",
+            "开始新周期", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (r != MessageBoxResult.OK) return;
+
+        _engine.ResetCycleNow();
+        RefreshAll();
+    }
+
+    private void Backup_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            FileName = $"KeyStep-备份-{DateTime.Now:yyyyMMdd-HHmm}.zip",
+            Filter = "ZIP 备份|*.zip"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        try
+        {
+            if (File.Exists(dlg.FileName)) File.Delete(dlg.FileName);
+            ZipFile.CreateFromDirectory(_app.DataDir, dlg.FileName, CompressionLevel.Optimal, false);
+            MessageBox.Show(this, "备份已保存：\n" + dlg.FileName, "KeyStep",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "备份失败：" + ex.Message, "KeyStep",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void ExportDaily_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            FileName = $"KeyStep-每日汇总-{DateTime.Now:yyyyMMdd}.csv",
+            Filter = "CSV 文件|*.csv"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        CsvExporter.Save(dlg.FileName, CsvExporter.BuildDaily(_engine.AllDays()));
+        MessageBox.Show(this, "已导出：\n" + dlg.FileName, "KeyStep", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void ExportKeys_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            FileName = $"KeyStep-按键明细-{DateTime.Now:yyyyMMdd}.csv",
+            Filter = "CSV 文件|*.csv"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        CsvExporter.Save(dlg.FileName, CsvExporter.BuildKeyDetails(_engine.AllDays()));
+        MessageBox.Show(this, "已导出：\n" + dlg.FileName, "KeyStep", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OpenDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = _app.DataDir,
+                UseShellExecute = true
+            });
+        }
+        catch { }
+    }
+
+    private void Clear_Click(object sender, RoutedEventArgs e)
+    {
+        var r = MessageBox.Show(this,
+            "将删除全部日期统计与累计值（设置保留），且不可恢复。\n确定清空吗？",
+            "清空全部数据", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (r != MessageBoxResult.Yes) return;
+
+        _engine.ResetAll();
+        RefreshAll();
+    }
+
+    // ============ 窗口控制 ============
+
+    private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        if (e.ClickCount == 2) { ToggleMaximize(); return; }
+        if (_maximized) return; // 最大化时不拖动，避免位置跳动
+        try { DragMove(); } catch { }
+    }
+
+    private void CloseBtn_Click(object sender, RoutedEventArgs e) => Hide();
+
+    private void MinBtn_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void MaxBtn_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
+
+    private void ToggleMaximize()
+    {
+        var work = SystemParameters.WorkArea;
+
+        if (!_maximized)
+        {
+            _normLeft = Left;
+            _normTop = Top;
+            _normWidth = Width;
+            _normHeight = Height;
+
+            Left = work.Left;
+            Top = work.Top;
+            Width = work.Width;
+            Height = work.Height;
+
+            _maximized = true;
+            MaxIcon.Visibility = Visibility.Collapsed;
+            RestoreIcon.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            Left = _normLeft;
+            Top = _normTop;
+            Width = _normWidth;
+            Height = _normHeight;
+
+            _maximized = false;
+            MaxIcon.Visibility = Visibility.Visible;
+            RestoreIcon.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    // ============ 工具 ============
+
+    private static string FormatDuration(long sec)
+    {
+        if (sec <= 0) return "0m";
+        long h = sec / 3600;
+        long m = sec % 3600 / 60;
+        if (h > 0) return $"{h}h {m}m";
+        return m > 0 ? $"{m}m" : $"{sec}s";
+    }
+
+    private static SolidColorBrush Brush(string hex)
+    {
+        var b = new SolidColorBrush(ColorFrom(hex));
+        b.Freeze();
+        return b;
+    }
+
+    private static Color ColorFrom(string hex) =>
+        (Color)ColorConverter.ConvertFromString(hex);
+
+    private static Color Lerp(Color a, Color b, double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        return Color.FromRgb(
+            (byte)(a.R + (b.R - a.R) * t),
+            (byte)(a.G + (b.G - a.G) * t),
+            (byte)(a.B + (b.B - a.B) * t));
+    }
+}

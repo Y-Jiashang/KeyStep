@@ -1,0 +1,172 @@
+using System.IO;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+namespace KeyStep.Core;
+
+/// <summary>JSON 文件持久化：设置、每日数据、累计数据。</summary>
+public sealed class DataStore
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    public string RootDir { get; }
+    public string StatsDir { get; }
+    public string ArchiveDir { get; }
+    private string SettingsPath => Path.Combine(RootDir, "settings.json");
+    private string LifetimePath => Path.Combine(RootDir, "lifetime.json");
+
+    public DataStore()
+    {
+        RootDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "KeyStep");
+        StatsDir = Path.Combine(RootDir, "stats");
+        ArchiveDir = Path.Combine(RootDir, "archive");
+        Directory.CreateDirectory(StatsDir);
+        Directory.CreateDirectory(ArchiveDir);
+    }
+
+    /// <summary>重置周期前，把当前日数据带时间戳归档到 archive，避免误清零丢失。</summary>
+    public void ArchiveDay(DayStats day)
+    {
+        try
+        {
+            Directory.CreateDirectory(ArchiveDir);
+            var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+            var path = Path.Combine(ArchiveDir, $"{day.Date}_{stamp}.json");
+            File.WriteAllText(path, JsonSerializer.Serialize(day, JsonOptions), Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    public Settings LoadSettings()
+    {
+        try
+        {
+            if (File.Exists(SettingsPath))
+            {
+                var json = File.ReadAllText(SettingsPath, Encoding.UTF8);
+                var s = JsonSerializer.Deserialize<Settings>(json);
+                if (s != null) return s;
+            }
+        }
+        catch { /* 损坏时使用默认设置 */ }
+        return new Settings();
+    }
+
+    public void SaveSettings(Settings settings)
+    {
+        try
+        {
+            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, JsonOptions), Encoding.UTF8);
+        }
+        catch { /* 磁盘异常不应影响计数 */ }
+    }
+
+    public DayStats LoadDay(string date)
+    {
+        var path = DayPath(date);
+        try
+        {
+            if (File.Exists(path))
+            {
+                var json = File.ReadAllText(path, Encoding.UTF8);
+                var d = JsonSerializer.Deserialize<DayStats>(json);
+                if (d != null)
+                {
+                    d.Date = date;
+                    return d;
+                }
+            }
+        }
+        catch { /* 损坏则从空开始 */ }
+        return new DayStats { Date = date };
+    }
+
+    public void SaveDay(DayStats day)
+    {
+        try
+        {
+            var path = DayPath(day.Date);
+            File.WriteAllText(path, JsonSerializer.Serialize(day, JsonOptions), Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    public LifetimeStats LoadLifetime()
+    {
+        try
+        {
+            if (File.Exists(LifetimePath))
+            {
+                var json = File.ReadAllText(LifetimePath, Encoding.UTF8);
+                var l = JsonSerializer.Deserialize<LifetimeStats>(json);
+                if (l != null) return l;
+            }
+        }
+        catch { }
+        return new LifetimeStats();
+    }
+
+    public void SaveLifetime(LifetimeStats lifetime)
+    {
+        try
+        {
+            File.WriteAllText(LifetimePath, JsonSerializer.Serialize(lifetime, JsonOptions), Encoding.UTF8);
+        }
+        catch { }
+    }
+
+    /// <summary>读取最近 N 天（含今天）；缺失的日期补零值对象，便于画图。</summary>
+    public List<DayStats> LoadRecent(int days)
+    {
+        var result = new List<DayStats>();
+        var today = DateTime.Today;
+        for (int i = days - 1; i >= 0; i--)
+        {
+            var date = today.AddDays(-i).ToString("yyyy-MM-dd");
+            result.Add(File.Exists(DayPath(date)) ? LoadDay(date) : new DayStats { Date = date });
+        }
+        return result;
+    }
+
+    /// <summary>读取全部日期数据（导出用），按日期升序。</summary>
+    public List<DayStats> LoadAll()
+    {
+        var list = new List<DayStats>();
+        try
+        {
+            if (!Directory.Exists(StatsDir)) return list;
+            foreach (var file in Directory.GetFiles(StatsDir, "*.json").OrderBy(f => f))
+            {
+                var date = Path.GetFileNameWithoutExtension(file);
+                list.Add(LoadDay(date));
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>清空全部统计数据（设置保留）。</summary>
+    public void ResetStats()
+    {
+        try
+        {
+            if (Directory.Exists(StatsDir))
+            {
+                foreach (var f in Directory.GetFiles(StatsDir, "*.json"))
+                    File.Delete(f);
+            }
+            var lifetime = Path.Combine(RootDir, "lifetime.json");
+            if (File.Exists(lifetime)) File.Delete(lifetime);
+        }
+        catch { }
+    }
+
+    private string DayPath(string date) => Path.Combine(StatsDir, date + ".json");
+}

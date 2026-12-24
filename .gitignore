@@ -1,0 +1,23 @@
+# .NET 构建产物
+bin/
+obj/
+publish/
+out/
+artifacts/
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# 安装包输出（由 Inno Setup 生成在上级目录或 installer Output）
+Output/
+*.exe
+!Assets/**/*.exe
+
+# 临时与日志
+*.log
+*.tmp
