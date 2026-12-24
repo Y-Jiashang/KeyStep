@@ -115,7 +115,7 @@
                            Content="设置" Checked="Nav_Checked" Tag="设置"/>
             </StackPanel>
 
-            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.8.1" FontSize="10"
+            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.8.2" FontSize="10"
                        Foreground="#B0B0B7" Margin="20,0,0,16"/>
           </Grid>
         </Border>
@@ -657,7 +657,7 @@
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v1.8.1"/>
+                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v1.8.2"/>
                       <TextBlock x:Name="UpdateStatus" Style="{StaticResource RowHint}" Text="检查是否有新版本"/>
                     </StackPanel>
                     <Button x:Name="CheckUpdateBtn" Grid.Column="1" Style="{StaticResource PrimaryBtn}"

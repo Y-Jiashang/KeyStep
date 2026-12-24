@@ -183,7 +183,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.8.1";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.8.2";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)

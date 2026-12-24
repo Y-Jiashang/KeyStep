@@ -1,5 +1,6 @@
 ﻿using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Threading;
 using KeyStep.Core;
 using KeyStep.UI;
@@ -47,6 +48,16 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 苹果风不使用 WPF 默认的点状键盘焦点框；窗口缩放/重新显示后它还可能错位残留在边缘。
+        // 输入框聚焦已有蓝色描边、按钮有按压态，这里统一移除焦点装饰虚线。
+        EventManager.RegisterClassHandler(typeof(FrameworkElement),
+            UIElement.PreviewGotKeyboardFocusEvent,
+            new KeyboardFocusChangedEventHandler((sender, _) =>
+            {
+                if (sender is FrameworkElement fe && fe.FocusVisualStyle != null)
+                    fe.FocusVisualStyle = null;
+            }));
+
         DispatcherUnhandledException += (_, args) =>
             LogError("DispatcherUnhandledException", args.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>

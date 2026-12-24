@@ -670,16 +670,19 @@
     <Setter Property="FontSize" Value="13"/>
     <Setter Property="Foreground" Value="#1D1D1F"/>
     <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="Padding" Value="11,0"/>
+    <!-- 留白只由模板内 Border 承担一次；TextBox 文本布局自身也会消费 Padding，
+         不能再把 Padding 绑到 PART_ContentHost 的 Margin，否则窄框左右留白翻倍、文字被裁。 -->
+    <Setter Property="Padding" Value="0"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
           <Border x:Name="bd" CornerRadius="10" Background="#F2FFFFFF"
-                  BorderBrush="#D8DEEA" BorderThickness="1">
+                  BorderBrush="#D8DEEA" BorderThickness="1" Padding="11,0">
             <Border.Effect>
               <DropShadowEffect BlurRadius="6" ShadowDepth="1" Opacity="0.05" Color="#1B2A4A"/>
             </Border.Effect>
-            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+            <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"
+                          HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsKeyboardFocused" Value="True">
