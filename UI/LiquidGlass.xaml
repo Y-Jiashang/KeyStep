@@ -184,9 +184,13 @@
             <Border x:Name="track" CornerRadius="14" Background="{StaticResource TrackOffBrush}"
                     BorderBrush="#1A000000" BorderThickness="1"/>
             <Border x:Name="thumb" Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Left"
-                    Margin="3,0" Background="{StaticResource ThumbGlassBrush}" BorderBrush="#22000000" BorderThickness="0.5">
+                    Margin="3,0" Background="{StaticResource ThumbGlassBrush}" BorderBrush="#22000000" BorderThickness="0.5"
+                    RenderTransformOrigin="0.5,0.5">
               <Border.RenderTransform>
-                <TranslateTransform x:Name="tx" X="0"/>
+                <TransformGroup>
+                  <TranslateTransform x:Name="tx" X="0"/>
+                  <ScaleTransform x:Name="press" ScaleX="1" ScaleY="1"/>
+                </TransformGroup>
               </Border.RenderTransform>
               <Border.Effect>
                 <DropShadowEffect BlurRadius="6" ShadowDepth="1.5" Opacity="0.3" Color="#000000"/>
@@ -194,6 +198,37 @@
             </Border>
           </Grid>
           <ControlTemplate.Triggers>
+            <!-- 按下时滑块像液滴一样横向撑开，松开回弹 -->
+            <Trigger Property="IsPressed" Value="True">
+              <Trigger.EnterActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="press" Storyboard.TargetProperty="ScaleX"
+                                     To="1.22" Duration="0:0:0.1"/>
+                    <DoubleAnimation Storyboard.TargetName="press" Storyboard.TargetProperty="ScaleY"
+                                     To="0.9" Duration="0:0:0.1"/>
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.EnterActions>
+              <Trigger.ExitActions>
+                <BeginStoryboard>
+                  <Storyboard>
+                    <DoubleAnimation Storyboard.TargetName="press" Storyboard.TargetProperty="ScaleX"
+                                     To="1" Duration="0:0:0.32">
+                      <DoubleAnimation.EasingFunction>
+                        <BackEase EasingMode="EaseOut" Amplitude="0.7"/>
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="press" Storyboard.TargetProperty="ScaleY"
+                                     To="1" Duration="0:0:0.32">
+                      <DoubleAnimation.EasingFunction>
+                        <BackEase EasingMode="EaseOut" Amplitude="0.7"/>
+                      </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                  </Storyboard>
+                </BeginStoryboard>
+              </Trigger.ExitActions>
+            </Trigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="track" Property="Background" Value="{StaticResource GreenGlassBrush}"/>
               <Setter TargetName="track" Property="BorderBrush" Value="#59FFFFFF"/>

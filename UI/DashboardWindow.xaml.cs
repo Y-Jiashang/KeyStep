@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using KeyStep.Core;
@@ -30,6 +31,11 @@ public partial class DashboardWindow : Window
     // 最大化前的窗口还原矩形
     private bool _maximized;
     private double _normLeft, _normTop, _normWidth, _normHeight;
+
+    // 动效状态：段位进度、KPI 数字补间
+    private double _levelP = -1;
+    private readonly Dictionary<TextBlock, long> _kpiShown = new();
+    private readonly Dictionary<TextBlock, DispatcherTimer> _kpiTimers = new();
 
     private static readonly (long Threshold, string Name)[] Levels =
     {
@@ -73,12 +79,111 @@ public partial class DashboardWindow : Window
 
         _ready = true;
         RefreshAll();
+
+        // 每次从托盘重新打开时播放一次轻量入场
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) PlayWindowEnter(); };
+    }
+
+    // ============ 动效 ============
+
+    private static readonly IEasingFunction EaseOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+
+    /// <summary>窗口出现时的淡入 + 轻微放大。</summary>
+    private void PlayWindowEnter()
+    {
+        var root = Content as FrameworkElement;
+        if (root == null) return;
+
+        var scale = root.RenderTransform as ScaleTransform;
+        if (scale == null)
+        {
+            scale = new ScaleTransform(0.985, 0.985);
+            root.RenderTransformOrigin = new Point(0.5, 0.5);
+            root.RenderTransform = scale;
+        }
+
+        BeginAnimation(OpacityProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+
+        Opacity = 0;
+        scale.ScaleX = scale.ScaleY = 0.985;
+
+        BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)) { EasingFunction = EaseOut });
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = EaseOut });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.985, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = EaseOut });
+    }
+
+    /// <summary>页面切换时的淡入上移。</summary>
+    private static void PlayPageEnter(FrameworkElement page)
+    {
+        var tt = page.RenderTransform as TranslateTransform;
+        if (tt == null)
+        {
+            tt = new TranslateTransform();
+            page.RenderTransform = tt;
+        }
+
+        page.BeginAnimation(UIElement.OpacityProperty, null);
+        tt.BeginAnimation(TranslateTransform.YProperty, null);
+
+        page.Opacity = 0;
+        tt.Y = 14;
+
+        page.BeginAnimation(UIElement.OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = EaseOut });
+        tt.BeginAnimation(TranslateTransform.YProperty,
+            new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(300)) { EasingFunction = EaseOut });
+    }
+
+    /// <summary>
+    /// KPI 整数补间：仅在变化足够大（重置 / 跨天 / 归档）时滚动，
+    /// 日常每秒小增量直接赋值，避免高频动画与数字发糊。
+    /// </summary>
+    private void SetKpiAnimated(TextBlock tb, long target, Func<long, string> format)
+    {
+        if (!_kpiShown.TryGetValue(tb, out long from))
+        {
+            _kpiShown[tb] = target;
+            tb.Text = format(target);
+            return;
+        }
+
+        if (Math.Abs(target - from) < 25 || !IsVisible)
+        {
+            _kpiShown[tb] = target;
+            tb.Text = format(target);
+            return;
+        }
+
+        if (_kpiTimers.TryGetValue(tb, out var old)) old.Stop();
+
+        var sw = Stopwatch.StartNew();
+        const int ms = 420;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        timer.Tick += (_, _) =>
+        {
+            double p = Math.Min(1.0, sw.ElapsedMilliseconds / (double)ms);
+            double e = 1 - Math.Pow(1 - p, 3);
+            long v = (long)Math.Round(from + (target - from) * e);
+            tb.Text = format(v);
+            if (p >= 1)
+            {
+                timer.Stop();
+                tb.Text = format(target);
+                _kpiShown[tb] = target;
+            }
+        };
+        _kpiTimers[tb] = timer;
+        timer.Start();
     }
 
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.7.0";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.8.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -151,6 +256,17 @@ public partial class DashboardWindow : Window
         }
         if (tag == "快捷键榜") RenderShortcuts();
         if (tag == "应用统计") RenderApps();
+
+        var current = tag switch
+        {
+            "趋势" => PageTrend,
+            "键盘热力图" => PageKeyboard,
+            "快捷键榜" => PageShortcuts,
+            "应用统计" => PageApps,
+            "设置" => PageSettings,
+            _ => PageOverview
+        };
+        PlayPageEnter(current);
     }
 
     // ============ 概览 ============
@@ -160,10 +276,10 @@ public partial class DashboardWindow : Window
         var d = _engine.Today;
         var life = _engine.Lifetime;
 
-        KpiKey.Text = UiFormat.Compact(d.KeyTotal);
+        SetKpiAnimated(KpiKey, d.KeyTotal, UiFormat.Compact);
         KeySub.Text = $"累计 {UiFormat.Compact(life.KeyTotal)} 次";
 
-        KpiClick.Text = UiFormat.Compact(d.MouseTotal);
+        SetKpiAnimated(KpiClick, d.MouseTotal, UiFormat.Compact);
         ClickSub.Text = $"左 {d.LeftClicks} · 右 {d.RightClicks} · 中 {d.MiddleClicks}";
 
         KpiActive.Text = FormatDuration(d.ActiveSec);
@@ -183,7 +299,7 @@ public partial class DashboardWindow : Window
         const double ringR = 26;
         double circumference = 2 * Math.PI * ringR;
 
-        GoalValue.Text = UiFormat.Compact(d.KeyTotal);
+        SetKpiAnimated(GoalValue, d.KeyTotal, UiFormat.Compact);
         if (goal > 0)
         {
             GoalTotal.Text = "/ " + UiFormat.Compact(goal);
@@ -240,16 +356,32 @@ public partial class DashboardWindow : Window
 
         if (idx >= Levels.Length - 1)
         {
-            LevelScale.ScaleX = 1;
+            AnimateLevel(1);
             LevelHint.Text = "已达最高段位";
         }
         else
         {
             var (nextThreshold, nextName) = Levels[idx + 1];
             double lp = Math.Clamp((total - curThreshold) / (double)(nextThreshold - curThreshold), 0, 1);
-            LevelScale.ScaleX = lp;
+            AnimateLevel(lp);
             LevelHint.Text = $"距「{nextName}」还需 {UiFormat.Compact(nextThreshold - total)} 键";
         }
+    }
+
+    /// <summary>段位进度条仅在档位/进度明显变化时补间，避免每秒重启动画。</summary>
+    private void AnimateLevel(double p)
+    {
+        if (_levelP < 0 || Math.Abs(p - _levelP) > 0.02)
+        {
+            LevelScale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(p, TimeSpan.FromMilliseconds(340)) { EasingFunction = EaseOut });
+        }
+        else
+        {
+            LevelScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            LevelScale.ScaleX = p;
+        }
+        _levelP = p;
     }
 
     private void DrawHourChart(DayStats d)
