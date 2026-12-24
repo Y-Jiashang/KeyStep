@@ -40,7 +40,7 @@ public sealed class DataStore
             // 带毫秒，避免同一秒内连续重置时归档文件互相覆盖。
             var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff");
             var path = Path.Combine(ArchiveDir, $"{day.Date}_{stamp}.json");
-            File.WriteAllText(path, JsonSerializer.Serialize(day, JsonOptions), Encoding.UTF8);
+            AtomicWrite(path, JsonSerializer.Serialize(day, JsonOptions));
         }
         catch { }
     }
@@ -64,7 +64,7 @@ public sealed class DataStore
     {
         try
         {
-            File.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings, JsonOptions), Encoding.UTF8);
+            AtomicWrite(SettingsPath, JsonSerializer.Serialize(settings, JsonOptions));
         }
         catch { /* 磁盘异常不应影响计数 */ }
     }
@@ -94,7 +94,7 @@ public sealed class DataStore
         try
         {
             var path = DayPath(day.Date);
-            File.WriteAllText(path, JsonSerializer.Serialize(day, JsonOptions), Encoding.UTF8);
+            AtomicWrite(path, JsonSerializer.Serialize(day, JsonOptions));
         }
         catch { }
     }
@@ -118,7 +118,7 @@ public sealed class DataStore
     {
         try
         {
-            File.WriteAllText(LifetimePath, JsonSerializer.Serialize(lifetime, JsonOptions), Encoding.UTF8);
+            AtomicWrite(LifetimePath, JsonSerializer.Serialize(lifetime, JsonOptions));
         }
         catch { }
     }
@@ -180,9 +180,20 @@ public sealed class DataStore
     public string Serialize<T>(T value) => JsonSerializer.Serialize(value, JsonOptions);
 
     /// <summary>锁外写已序列化的内容，磁盘抖动/杀软扫描不占用计数锁。</summary>
-    public void WriteRaw(string path, string json)
+    public void WriteRaw(string path, string json) => AtomicWrite(path, json);
+
+    /// <summary>
+    /// 原子落盘：先写同目录 .tmp 再替换目标，避免进程被强杀或断电时目标 JSON 只写一半而损坏。
+    /// 替换失败时尽量保留上一份完整文件；残留 .tmp 会在下次写入同名临时文件时覆盖，不会累积。
+    /// </summary>
+    private static void AtomicWrite(string path, string content)
     {
-        try { File.WriteAllText(path, json, Encoding.UTF8); }
-        catch { /* 磁盘异常不应影响计数 */ }
+        try
+        {
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, content, Encoding.UTF8);
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { /* 磁盘异常不应影响计数；旧文件仍在时优先保留旧文件 */ }
     }
 }

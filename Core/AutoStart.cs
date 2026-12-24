@@ -21,6 +21,22 @@ public static class AutoStart
         }
     }
 
+    /// <summary>读取当前自启命令路径（去掉外层引号）；未开启时返回 null。</summary>
+    public static string? GetExePath()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, false);
+            if (key?.GetValue(ValueName) is not string raw || string.IsNullOrWhiteSpace(raw))
+                return null;
+            return raw.Trim().Trim('"');
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static void Set(bool enabled)
     {
         try

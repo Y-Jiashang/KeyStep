@@ -79,10 +79,22 @@ public partial class App : Application
         {
             if (osAutoStart)
             {
+                // 安装包勾选写入或外部补写：尊重该选择并回写设置。
                 settings.AutoStart = true;
                 _store.SaveSettings(settings);
             }
             else if (settings.AutoStart)
+            {
+                AutoStart.Set(true);
+            }
+        }
+
+        // 期望开启时，把 Run 值校正为当前 exe 路径：覆盖安装目录迁移或旧版本残留路径。
+        if (settings.AutoStart)
+        {
+            var currentPath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(currentPath) &&
+                !string.Equals(AutoStart.GetExePath(), currentPath, StringComparison.OrdinalIgnoreCase))
             {
                 AutoStart.Set(true);
             }
@@ -94,7 +106,7 @@ public partial class App : Application
 
         _tray = new TrayService(this);
 
-        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         // 后台保存，避免周期性磁盘写入占用 UI/鼠标钩子线程造成顿挫。
         _saveTimer.Tick += (_, _) => _engine.RequestSave();
         _saveTimer.Start();
