@@ -16,9 +16,14 @@ public partial class App : Application
     private MiniHudWindow? _hud;
     private DashboardWindow? _dashboard;
     private DispatcherTimer? _saveTimer;
-    private DispatcherTimer? _restTimer;
+    private DispatcherTimer? _periodicTimer;
     private double _restBaseActiveSec;
     private bool _restArmed;
+    private double _waterBaseActiveSec;
+    private bool _waterArmed;
+    private string? _goalCycleKey;
+    private bool _goalNotified;
+    private bool _backupRunning;
     private bool _exiting;
 
     public StatsEngine Engine =>
@@ -70,7 +75,21 @@ public partial class App : Application
         _hook.MouseEvent += data => _engine.OnMouse(data);
         _hook.Start();
 
-        AutoStart.Set(settings.AutoStart);
+        // 开机自启以注册表实际状态为准：安装包勾选写入后，首次启动不会被设置默认值覆盖；
+        // 若设置里是开启但注册表项丢失（如被外部清理），则补写修复。
+        bool osAutoStart = AutoStart.IsEnabled();
+        if (osAutoStart != settings.AutoStart)
+        {
+            if (osAutoStart)
+            {
+                settings.AutoStart = true;
+                _store.SaveSettings(settings);
+            }
+            else if (settings.AutoStart)
+            {
+                AutoStart.Set(true);
+            }
+        }
 
         _hud = new MiniHudWindow(this);
         if (settings.FloatingVisible)
@@ -82,10 +101,12 @@ public partial class App : Application
         _saveTimer.Tick += (_, _) => _engine.Save();
         _saveTimer.Start();
 
-        // 久坐休息提醒：按“实际活跃秒数”计时，离开/暂停不累计。
-        _restTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
-        _restTimer.Tick += (_, _) => CheckRestReminder();
-        _restTimer.Start();
+        // 周期任务：久坐 / 喝水提醒、目标达成通知、每日自动备份检查。
+        _periodicTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        _periodicTimer.Tick += (_, _) => RunPeriodicTasks();
+        _periodicTimer.Start();
+
+        PrimeGoalState();
 
         // 调试/深链：KeyStep.exe --dashboard 启动时直接打开面板。
         if (e.Args.Any(a => string.Equals(a, "--dashboard", StringComparison.OrdinalIgnoreCase)))
@@ -119,6 +140,22 @@ public partial class App : Application
         _restArmed = true;
     }
 
+    /// <summary>设置页切换喝水提醒或调整时长后，以当前活跃时长重新起算。</summary>
+    public void ResetWaterBaseline()
+    {
+        _waterBaseActiveSec = Engine.Today.ActiveSec;
+        _waterArmed = true;
+    }
+
+    private void RunPeriodicTasks()
+    {
+        // 面板是否打开都不影响后台提醒与备份。
+        CheckRestReminder();
+        CheckWaterReminder();
+        CheckGoalNotify();
+        CheckAutoBackup();
+    }
+
     private void CheckRestReminder()
     {
         var s = Engine.Settings;
@@ -138,13 +175,110 @@ public partial class App : Application
             return;
         }
 
-        int minutes = Math.Clamp(s.RestReminderMinutes, 5, 240);
+        int minutes = Math.Clamp(s.RestReminderMinutes, 1, 240);
         if (active - _restBaseActiveSec >= minutes * 60)
         {
             _tray?.Notify("该休息一下了",
-                $"已连续操作约 {minutes} 分钟，起身活动一下、喝口水吧。");
+                $"已连续操作约 {minutes} 分钟，起身活动一下、看看远处吧。");
             _restBaseActiveSec = active;
         }
+    }
+
+    private void CheckWaterReminder()
+    {
+        var s = Engine.Settings;
+        if (!s.WaterReminderEnabled || s.Paused)
+        {
+            _waterArmed = false;
+            return;
+        }
+
+        double active = Engine.Today.ActiveSec;
+        if (!_waterArmed || active < _waterBaseActiveSec)
+        {
+            _waterBaseActiveSec = active;
+            _waterArmed = true;
+            return;
+        }
+
+        int minutes = Math.Clamp(s.WaterReminderMinutes, 1, 240);
+        if (active - _waterBaseActiveSec >= minutes * 60)
+        {
+            _tray?.Notify("该喝水啦",
+                $"已连续操作约 {minutes} 分钟，起身接杯水，顺便活动一下吧。");
+            _waterBaseActiveSec = active;
+        }
+    }
+
+    /// <summary>启动时若已经达成目标，不补弹通知，只把当前周期标记为已通知。</summary>
+    private void PrimeGoalState()
+    {
+        var s = Engine.Settings;
+        _goalCycleKey = GoalCycleKey(s.LastResetAt);
+        _goalNotified = s.GoalNotifyEnabled && s.DailyGoal > 0 &&
+                        Engine.Today.KeyTotal >= s.DailyGoal;
+    }
+
+    private void CheckGoalNotify()
+    {
+        var s = Engine.Settings;
+        if (!s.GoalNotifyEnabled || s.DailyGoal <= 0 || s.Paused) return;
+
+        string key = GoalCycleKey(s.LastResetAt);
+        if (key != _goalCycleKey)
+        {
+            // 跨天或周期重置开启了新周期，重新获得一次通知机会。
+            _goalCycleKey = key;
+            _goalNotified = false;
+        }
+
+        if (_goalNotified) return;
+
+        if (Engine.Today.KeyTotal >= s.DailyGoal)
+        {
+            _goalNotified = true;
+            _tray?.Notify("今日目标已达成",
+                $"今天已敲击 {Engine.Today.KeyTotal:N0} 次，完成 {s.DailyGoal:N0} 的目标，稳！");
+        }
+    }
+
+    private static string GoalCycleKey(string? lastResetAt) =>
+        DateTime.Now.ToString("yyyy-MM-dd") + "|" + (lastResetAt ?? "");
+
+    private void CheckAutoBackup()
+    {
+        var s = Engine.Settings;
+        if (!s.AutoBackupEnabled || _backupRunning || string.IsNullOrEmpty(DataDir)) return;
+
+        string today = DateTime.Now.ToString("yyyy-MM-dd");
+        if (s.LastAutoBackupDate == today) return;
+
+        string dir = DataDir;
+        int keep = Math.Clamp(s.AutoBackupKeep, 1, 50);
+
+        // 先同步落盘，再后台压缩，避免压缩到一半的内存数据。
+        try { Engine.Save(); } catch { }
+
+        _backupRunning = true;
+        s.LastAutoBackupDate = today;
+        try { Engine.Save(); } catch { }
+
+        Task.Run(() =>
+        {
+            try
+            {
+                BackupService.CreateAutoBackup(dir);
+                BackupService.PurgeOldAutoBackups(dir, keep);
+            }
+            catch (Exception ex)
+            {
+                LogError("AutoBackup", ex);
+            }
+            finally
+            {
+                _backupRunning = false;
+            }
+        });
     }
 
     public void TogglePause()
@@ -210,6 +344,7 @@ public partial class App : Application
         _exiting = true;
 
         _saveTimer?.Stop();
+        _periodicTimer?.Stop();
 
         try
         {
@@ -241,6 +376,7 @@ public partial class App : Application
         try
         {
             _saveTimer?.Stop();
+            _periodicTimer?.Stop();
             _hook?.Dispose();
             _tray?.Dispose();
             _engine?.Dispose();

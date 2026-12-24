@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -70,7 +69,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "0.3.0";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.2.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -833,6 +832,11 @@ public partial class DashboardWindow : Window
         else ThemeDark.IsChecked = true;
         ChkRest.IsChecked = s.RestReminderEnabled;
         RestMinutes.Text = Math.Clamp(s.RestReminderMinutes <= 0 ? 45 : s.RestReminderMinutes, 1, 240).ToString();
+        ChkWater.IsChecked = s.WaterReminderEnabled;
+        WaterMinutes.Text = Math.Clamp(s.WaterReminderMinutes <= 0 ? 60 : s.WaterReminderMinutes, 1, 240).ToString();
+        ChkGoalNotify.IsChecked = s.GoalNotifyEnabled;
+        ChkBackup.IsChecked = s.AutoBackupEnabled;
+        BackupKeep.Text = Math.Clamp(s.AutoBackupKeep <= 0 ? 7 : s.AutoBackupKeep, 1, 50).ToString();
         ChkLockHud.IsChecked = s.WindowLocked;
         ChkAutoStart.IsChecked = s.AutoStart;
         OpacitySlider.Value = Math.Clamp(s.WindowOpacity, 0.3, 1);
@@ -914,6 +918,48 @@ public partial class DashboardWindow : Window
         if (_engine.Settings.RestReminderEnabled) _app.ResetRestBaseline();
     }
 
+    private void Water_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        bool on = ChkWater.IsChecked == true;
+        _engine.Settings.WaterReminderEnabled = on;
+        _engine.Save();
+        if (on) _app.ResetWaterBaseline();
+    }
+
+    private void WaterMinutes_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        int m = int.TryParse(WaterMinutes.Text, out var v) ? Math.Clamp(v, 1, 240) : 60;
+        WaterMinutes.Text = m.ToString();
+        _engine.Settings.WaterReminderMinutes = m;
+        _engine.Save();
+        if (_engine.Settings.WaterReminderEnabled) _app.ResetWaterBaseline();
+    }
+
+    private void GoalNotify_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.GoalNotifyEnabled = ChkGoalNotify.IsChecked == true;
+        _engine.Save();
+    }
+
+    private void AutoBackup_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.AutoBackupEnabled = ChkBackup.IsChecked == true;
+        _engine.Save();
+    }
+
+    private void BackupKeep_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        int k = int.TryParse(BackupKeep.Text, out var v) ? Math.Clamp(v, 1, 50) : 7;
+        BackupKeep.Text = k.ToString();
+        _engine.Settings.AutoBackupKeep = k;
+        _engine.Save();
+    }
+
     private void NumberOnly_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
         e.Handled = !e.Text.All(char.IsDigit);
@@ -972,8 +1018,7 @@ public partial class DashboardWindow : Window
 
         try
         {
-            if (File.Exists(dlg.FileName)) File.Delete(dlg.FileName);
-            ZipFile.CreateFromDirectory(_app.DataDir, dlg.FileName, CompressionLevel.Optimal, false);
+            BackupService.CreateZipTo(_app.DataDir, dlg.FileName);
             MessageBox.Show(this, "备份已保存：\n" + dlg.FileName, "KeyStep",
                 MessageBoxButton.OK, MessageBoxImage.Information);
         }
@@ -1026,7 +1071,7 @@ public partial class DashboardWindow : Window
     private void Clear_Click(object sender, RoutedEventArgs e)
     {
         var r = MessageBox.Show(this,
-            "将删除全部日期统计与累计值（设置保留），且不可恢复。\n确定清空吗？",
+            "将删除全部日期统计、周期归档快照与累计值（设置保留），且不可恢复。\n确定清空吗？",
             "清空全部数据", MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (r != MessageBoxResult.Yes) return;
 

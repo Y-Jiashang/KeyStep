@@ -37,7 +37,8 @@ public sealed class DataStore
         try
         {
             Directory.CreateDirectory(ArchiveDir);
-            var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+            // 带毫秒，避免同一秒内连续重置时归档文件互相覆盖。
+            var stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss-fff");
             var path = Path.Combine(ArchiveDir, $"{day.Date}_{stamp}.json");
             File.WriteAllText(path, JsonSerializer.Serialize(day, JsonOptions), Encoding.UTF8);
         }
@@ -152,7 +153,7 @@ public sealed class DataStore
         return list;
     }
 
-    /// <summary>清空全部统计数据（设置保留）。</summary>
+    /// <summary>清空全部统计数据，包括每日数据、周期归档与累计值（设置保留）。</summary>
     public void ResetStats()
     {
         try
@@ -160,6 +161,11 @@ public sealed class DataStore
             if (Directory.Exists(StatsDir))
             {
                 foreach (var f in Directory.GetFiles(StatsDir, "*.json"))
+                    File.Delete(f);
+            }
+            if (Directory.Exists(ArchiveDir))
+            {
+                foreach (var f in Directory.GetFiles(ArchiveDir, "*.json"))
                     File.Delete(f);
             }
             var lifetime = Path.Combine(RootDir, "lifetime.json");

@@ -33,6 +33,24 @@ public sealed class Settings
     /// <summary>连续活跃多少分钟后提醒休息。</summary>
     public int RestReminderMinutes { get; set; } = 45;
 
+    /// <summary>是否开启喝水提醒（按实际活跃时长计时）。</summary>
+    public bool WaterReminderEnabled { get; set; } = false;
+
+    /// <summary>连续活跃多少分钟后提醒喝水。</summary>
+    public int WaterReminderMinutes { get; set; } = 60;
+
+    /// <summary>达成每日目标时是否弹出托盘通知（每个统计周期最多一次）。</summary>
+    public bool GoalNotifyEnabled { get; set; } = true;
+
+    /// <summary>是否开启每日自动备份（每天最多生成一份 ZIP）。</summary>
+    public bool AutoBackupEnabled { get; set; } = false;
+
+    /// <summary>自动备份保留份数，超出后删除最旧的。</summary>
+    public int AutoBackupKeep { get; set; } = 7;
+
+    /// <summary>最近一次自动备份日期 yyyy-MM-dd，用于每天最多备份一次。</summary>
+    public string? LastAutoBackupDate { get; set; }
+
     /// <summary>每日按键目标（0 表示不启用目标环）。</summary>
     public long DailyGoal { get; set; } = 3000;
 

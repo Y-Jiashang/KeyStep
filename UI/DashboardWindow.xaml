@@ -97,11 +97,17 @@
       </Setter>
     </Style>
 
-    <!-- 主按钮（强调填充 · 胶囊） -->
+    <!--
+      苹果风胶囊按钮：高 34、圆角=高/2、左右内边距 20、13pt Medium。
+      层级：Primary 实心强调（每屏最多一个主操作）；Gray 中性次操作；
+      Tinted 淡蓝强调次操作；Danger 淡红破坏性操作。均带悬停/按下/禁用态。
+    -->
     <Style x:Key="PrimaryBtn" TargetType="Button">
       <Setter Property="Height" Value="34"/>
-      <Setter Property="Padding" Value="22,0"/>
+      <Setter Property="MinWidth" Value="72"/>
+      <Setter Property="Padding" Value="20,0"/>
       <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="Medium"/>
       <Setter Property="Foreground" Value="White"/>
       <Setter Property="Background" Value="#0A84FF"/>
       <Setter Property="Cursor" Value="Hand"/>
@@ -114,7 +120,10 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Opacity" Value="0.88"/>
+                <Setter TargetName="bd" Property="Background" Value="#2B93FF"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#0066D6"/>
               </Trigger>
               <Trigger Property="IsEnabled" Value="False">
                 <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
@@ -125,13 +134,15 @@
       </Setter>
     </Style>
 
-    <!-- 次按钮（浅灰胶囊） -->
+    <!-- 中性灰胶囊（Gray） -->
     <Style x:Key="GhostBtn" TargetType="Button">
       <Setter Property="Height" Value="34"/>
-      <Setter Property="Padding" Value="20,0"/>
+      <Setter Property="MinWidth" Value="72"/>
+      <Setter Property="Padding" Value="18,0"/>
       <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="Medium"/>
       <Setter Property="Foreground" Value="#1D1D1F"/>
-      <Setter Property="Background" Value="#F0F0F4"/>
+      <Setter Property="Background" Value="#EFEFF3"/>
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="Template">
         <Setter.Value>
@@ -143,6 +154,66 @@
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Setter TargetName="bd" Property="Background" Value="#E7E7EC"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#DCDCE1"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 淡蓝强调胶囊（Tinted） -->
+    <Style x:Key="TintedBtn" TargetType="Button" BasedOn="{StaticResource GhostBtn}">
+      <Setter Property="Foreground" Value="#0A84FF"/>
+      <Setter Property="Background" Value="#E9F2FF"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" CornerRadius="17" Background="{TemplateBinding Background}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#DCEAFF"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#C9DEFF"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 破坏性操作胶囊（Destructive Tinted） -->
+    <Style x:Key="DangerBtn" TargetType="Button" BasedOn="{StaticResource GhostBtn}">
+      <Setter Property="Foreground" Value="#FF3B30"/>
+      <Setter Property="Background" Value="#FFECEA"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="bd" CornerRadius="17" Background="{TemplateBinding Background}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Margin="{TemplateBinding Padding}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#FFE1DE"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="bd" Property="Background" Value="#FFD5D1"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -406,7 +477,7 @@
                            Content="设置" Checked="Nav_Checked" Tag="设置"/>
             </StackPanel>
 
-            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v0.3" FontSize="10"
+            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.2.0" FontSize="10"
                        Foreground="#B0B0B7" Margin="20,0,0,16"/>
           </Grid>
         </Border>
@@ -762,23 +833,34 @@
               </Border>
 
               <TextBlock Text="每日目标" FontSize="12" FontWeight="SemiBold" Foreground="#6E6E73" Margin="4,2,0,8"/>
-              <Border Style="{StaticResource Card}" Padding="18,14">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                    <TextBlock Style="{StaticResource RowLabel}" Text="键盘敲击目标"/>
-                    <TextBlock Style="{StaticResource RowHint}" Text="概览页显示目标完成环，填 0 关闭目标"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBox x:Name="GoalBox" Style="{StaticResource AppleInput}" Width="110"
-                             TextAlignment="Right" PreviewTextInput="NumberOnly_PreviewTextInput"
-                             LostFocus="Goal_Changed"/>
-                    <TextBlock Text="次 / 天" FontSize="12" Foreground="#8E8E93" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                  </StackPanel>
-                </Grid>
+              <Border Style="{StaticResource Card}" Padding="18,2">
+                <StackPanel>
+                  <Grid Height="60">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="键盘敲击目标"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="概览页显示目标完成环，填 0 关闭目标"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBox x:Name="GoalBox" Style="{StaticResource AppleInput}" Width="110"
+                               TextAlignment="Right" PreviewTextInput="NumberOnly_PreviewTextInput"
+                               LostFocus="Goal_Changed"/>
+                      <TextBlock Text="次 / 天" FontSize="12" Foreground="#8E8E93" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="52">
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="达成目标时通知"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="达成当日目标后弹出托盘提醒，每个统计周期最多一次"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkGoalNotify" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="GoalNotify_Changed" Unchecked="GoalNotify_Changed"/>
+                  </Grid>
+                </StackPanel>
               </Border>
 
               <TextBlock Text="统计周期与重置" FontSize="12" FontWeight="SemiBold" Foreground="#6E6E73" Margin="4,2,0,8"/>
@@ -816,44 +898,86 @@
               </Border>
 
               <TextBlock Text="健康提醒" FontSize="12" FontWeight="SemiBold" Foreground="#6E6E73" Margin="4,2,0,8"/>
-              <Border Style="{StaticResource Card}" Padding="18,14">
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                  </Grid.ColumnDefinitions>
-                  <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                    <TextBlock Style="{StaticResource RowLabel}" Text="久坐休息提醒"/>
-                    <TextBlock Style="{StaticResource RowHint}" Text="按实际连续操作时长提醒，离开或暂停时不计时"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBox x:Name="RestMinutes" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
-                             PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="RestMinutes_Changed"/>
-                    <TextBlock Text="分钟" FontSize="12" Foreground="#8E8E93" Margin="8,0,14,0" VerticalAlignment="Center"/>
-                    <CheckBox x:Name="ChkRest" Style="{StaticResource Switch}" VerticalAlignment="Center"
-                              Checked="Rest_Changed" Unchecked="Rest_Changed"/>
-                  </StackPanel>
-                </Grid>
+              <Border Style="{StaticResource Card}" Padding="18,2">
+                <StackPanel>
+                  <Grid Height="60">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="久坐休息提醒"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="按实际连续操作时长提醒，离开或暂停时不计时"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBox x:Name="RestMinutes" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
+                               PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="RestMinutes_Changed"/>
+                      <TextBlock Text="分钟" FontSize="12" Foreground="#8E8E93" Margin="8,0,14,0" VerticalAlignment="Center"/>
+                      <CheckBox x:Name="ChkRest" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                Checked="Rest_Changed" Unchecked="Rest_Changed"/>
+                    </StackPanel>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="60">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="喝水提醒"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="按实际操作时长定时提醒补水，离开或暂停时不计时"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBox x:Name="WaterMinutes" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
+                               PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="WaterMinutes_Changed"/>
+                      <TextBlock Text="分钟" FontSize="12" Foreground="#8E8E93" Margin="8,0,14,0" VerticalAlignment="Center"/>
+                      <CheckBox x:Name="ChkWater" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                Checked="Water_Changed" Unchecked="Water_Changed"/>
+                    </StackPanel>
+                  </Grid>
+                </StackPanel>
               </Border>
 
               <TextBlock Text="数据" FontSize="12" FontWeight="SemiBold" Foreground="#6E6E73" Margin="4,2,0,8"/>
               <Border Style="{StaticResource Card}">
                 <StackPanel>
                   <TextBlock Text="所有数据仅保存在本机，不联网、不上传、不保存按键文本。"
-                             FontSize="12" Foreground="#8E8E93" Margin="0,0,0,14"/>
+                             FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" Margin="0,0,0,10"/>
+
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="58">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="自动备份"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="每天首次运行时生成一份 ZIP，保留最近若干份于数据目录 backups"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Text="保留" FontSize="12" Foreground="#8E8E93" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                      <TextBox x:Name="BackupKeep" Style="{StaticResource AppleInput}" Width="48" TextAlignment="Center"
+                               PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="BackupKeep_Changed"/>
+                      <TextBlock Text="份" FontSize="12" Foreground="#8E8E93" Margin="7,0,14,0" VerticalAlignment="Center"/>
+                      <CheckBox x:Name="ChkBackup" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                Checked="AutoBackup_Changed" Unchecked="AutoBackup_Changed"/>
+                    </StackPanel>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3" Margin="0,0,0,16"/>
+
                   <WrapPanel>
-                    <Button x:Name="ExportDailyBtn" Style="{StaticResource PrimaryBtn}" Content="导出每日汇总 CSV"
-                            Margin="0,0,12,12" Click="ExportDaily_Click"/>
-                    <Button x:Name="ExportKeysBtn" Style="{StaticResource GhostBtn}" Content="导出按键明细 CSV"
-                            Margin="0,0,12,12" Click="ExportKeys_Click"/>
+                    <Button x:Name="ExportDailyBtn" Style="{StaticResource PrimaryBtn}" Content="导出每日汇总"
+                            Margin="0,0,10,10" Click="ExportDaily_Click"/>
+                    <Button x:Name="ExportKeysBtn" Style="{StaticResource GhostBtn}" Content="导出按键明细"
+                            Margin="0,0,10,10" Click="ExportKeys_Click"/>
                     <Button x:Name="OpenDirBtn" Style="{StaticResource GhostBtn}" Content="打开数据目录"
-                            Margin="0,0,12,12" Click="OpenDir_Click"/>
-                    <Button x:Name="BackupBtn" Style="{StaticResource GhostBtn}" Content="备份全部数据 ZIP"
-                            Margin="0,0,12,12" Click="Backup_Click"/>
-                    <Button x:Name="ClearBtn" Style="{StaticResource GhostBtn}" Content="清空全部数据"
-                            Margin="0,0,0,12" Click="Clear_Click"/>
+                            Margin="0,0,10,10" Click="OpenDir_Click"/>
+                    <Button x:Name="BackupBtn" Style="{StaticResource TintedBtn}" Content="立即备份 ZIP"
+                            Margin="0,0,10,10" Click="Backup_Click"/>
+                    <Button x:Name="ClearBtn" Style="{StaticResource DangerBtn}" Content="清空全部数据"
+                            Margin="0,0,10,10" Click="Clear_Click"/>
                   </WrapPanel>
-                  <TextBlock x:Name="DataPathText" Text="" FontSize="11" Foreground="#B0B0B7" Margin="0,2,0,0"
+                  <TextBlock x:Name="DataPathText" Text="" FontSize="11" Foreground="#B0B0B7" Margin="0,4,0,0"
                              TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
               </Border>
