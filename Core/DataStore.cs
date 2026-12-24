@@ -17,8 +17,8 @@ public sealed class DataStore
     public string RootDir { get; }
     public string StatsDir { get; }
     public string ArchiveDir { get; }
-    private string SettingsPath => Path.Combine(RootDir, "settings.json");
-    private string LifetimePath => Path.Combine(RootDir, "lifetime.json");
+    public string SettingsPath => Path.Combine(RootDir, "settings.json");
+    public string LifetimePath => Path.Combine(RootDir, "lifetime.json");
 
     public DataStore()
     {
@@ -174,5 +174,15 @@ public sealed class DataStore
         catch { }
     }
 
-    private string DayPath(string date) => Path.Combine(StatsDir, date + ".json");
+    public string DayPath(string date) => Path.Combine(StatsDir, date + ".json");
+
+    /// <summary>在统计锁内把对象序列化为字符串，保证落盘快照一致。</summary>
+    public string Serialize<T>(T value) => JsonSerializer.Serialize(value, JsonOptions);
+
+    /// <summary>锁外写已序列化的内容，磁盘抖动/杀软扫描不占用计数锁。</summary>
+    public void WriteRaw(string path, string json)
+    {
+        try { File.WriteAllText(path, json, Encoding.UTF8); }
+        catch { /* 磁盘异常不应影响计数 */ }
+    }
 }

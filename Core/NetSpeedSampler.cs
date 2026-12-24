@@ -13,6 +13,27 @@ public sealed class NetSpeedSampler
     private DateTime _lastTime;
     private bool _initialized;
 
+    // 枚举网卡（GetAllNetworkInterfaces）开销较大且 HUD 每 ~0.6s 采样一次，
+    // 在装有虚拟网卡/代理网卡的机器上会反复查询系统表。缓存活动网卡，仅定时刷新。
+    private NetworkInterface[]? _activeNics;
+    private DateTime _nicRefreshedAt = DateTime.MinValue;
+    private static readonly TimeSpan NicCacheTtl = TimeSpan.FromSeconds(30);
+
+    private NetworkInterface[] GetActiveNics()
+    {
+        var now = DateTime.UtcNow;
+        if (_activeNics == null || now - _nicRefreshedAt > NicCacheTtl)
+        {
+            _activeNics = NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Loopback &&
+                            n.NetworkInterfaceType != NetworkInterfaceType.Tunnel)
+                .ToArray();
+            _nicRefreshedAt = now;
+        }
+        return _activeNics;
+    }
+
     /// <summary>采样一次，返回 (下行字节/秒, 上行字节/秒)。首次调用返回 0。</summary>
     public (double DownBytesPerSec, double UpBytesPerSec) Sample()
     {
@@ -20,12 +41,8 @@ public sealed class NetSpeedSampler
 
         try
         {
-            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            foreach (var ni in GetActiveNics())
             {
-                if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
-                    ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
-
                 var st = ni.GetIPv4Statistics();
                 recv += st.BytesReceived;
                 sent += st.BytesSent;
@@ -33,6 +50,8 @@ public sealed class NetSpeedSampler
         }
         catch
         {
+            // 网卡状态异常时丢弃缓存，下轮重新枚举。
+            _activeNics = null;
             return (0, 0);
         }
 

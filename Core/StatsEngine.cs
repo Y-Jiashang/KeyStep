@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 
 namespace KeyStep.Core;
@@ -10,15 +11,23 @@ public sealed class StatsEngine : IDisposable
 {
     private readonly DataStore _store;
     private readonly object _gate = new();
+    private readonly object _saveLock = new();
     private readonly Timer _appTimer;
 
     private string _date;
     private string? _currentApp;
 
-    // 鼠标移动距离采样
+    // 本次运行内见过的进程名 → exe 路径，供界面解析中文名与图标（不持久化）。
+    private readonly ConcurrentDictionary<string, string> _appExePaths =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    // 鼠标移动距离采样：坐标只在鼠标钩子回调线程读写，无需加锁。
     private bool _hasLastPoint;
     private int _lastX;
     private int _lastY;
+    // 高频移动里程先无锁累加到这里，由定时心跳/存盘时用 Interlocked 刷入 DayStats，
+    // 避免每秒数百上千次移动去抢统计锁、被磁盘写入阻塞而造成鼠标卡顿。
+    private long _movePxPending;
 
     // 最近 60 秒按键时间戳，用于实时 KPM
     private readonly Queue<DateTime> _keyEvents = new();
@@ -52,6 +61,7 @@ public sealed class StatsEngine : IDisposable
         // 每 2 秒刷新一次前台进程，并检查自动重置周期；关闭对应功能时几乎零开销。
         _appTimer = new Timer(_ =>
         {
+            FlushMoveDistance();
             RefreshForegroundApp();
             AccumulateAppTime();
             CheckAutoReset();
@@ -97,7 +107,9 @@ public sealed class StatsEngine : IDisposable
     {
         if (Settings.Paused) return;
 
-        // 移动事件最高频，关闭移动统计时直接返回，不做任何计算。
+        // 移动事件最高频（每秒可达数百上千次）：全程不抢统计锁、不碰文件 IO，
+        // 只在鼠标钩子线程做相邻点距离计算，并用 Interlocked 累加待刷里程，
+        // 避免低级鼠标钩子被存盘/序列化阻塞而造成指针卡顿。
         if (e.Kind == MouseKind.Move)
         {
             if (!Settings.TrackMouseDistance)
@@ -106,22 +118,20 @@ public sealed class StatsEngine : IDisposable
                 return;
             }
 
-            lock (_gate)
+            if (_hasLastPoint)
             {
-                EnsureDayLocked();
-                if (_hasLastPoint)
+                int dx = e.X - _lastX;
+                int dy = e.Y - _lastY;
+                // 单帧位移异常大（分辨率切换/坐标跳变）时丢弃，避免污染里程。
+                if (dx is >= -200 and <= 200 && dy is >= -200 and <= 200)
                 {
-                    int dx = e.X - _lastX;
-                    int dy = e.Y - _lastY;
-                    if (dx is >= -200 and <= 200 && dy is >= -200 and <= 200)
-                    {
-                        Today.MovePx += (long)Math.Sqrt(dx * dx + dy * dy);
-                    }
+                    long dist = (long)Math.Sqrt(dx * dx + dy * dy);
+                    if (dist > 0) Interlocked.Add(ref _movePxPending, dist);
                 }
-                _lastX = e.X;
-                _lastY = e.Y;
-                _hasLastPoint = true;
             }
+            _lastX = e.X;
+            _lastY = e.Y;
+            _hasLastPoint = true;
             return;
         }
 
@@ -279,15 +289,50 @@ public sealed class StatsEngine : IDisposable
         }
     }
 
-    /// <summary>把当前数据落盘（定时器 / 退出 / 切换设置时调用）。</summary>
+    /// <summary>
+    /// 把当前数据落盘（退出 / 切换设置 / 备份前调用）。
+    /// 锁内只做内存序列化与里程刷入，文件写入放到锁外，避免磁盘 IO 阻塞输入钩子。
+    /// </summary>
     public void Save()
+    {
+        // 串行化整次保存：后台周期保存与退出/手动保存不会交错写文件。
+        lock (_saveLock)
+        {
+            string dayPath, dayJson, lifeJson, settingsJson;
+            lock (_gate)
+            {
+                FlushMovePendingLocked();
+                dayPath = _store.DayPath(_date);
+                dayJson = _store.Serialize(Today);
+                lifeJson = _store.Serialize(Lifetime);
+                settingsJson = _store.Serialize(Settings);
+            }
+
+            // 文件写入在计数锁外，磁盘抖动/杀软扫描不阻塞输入钩子。
+            _store.WriteRaw(dayPath, dayJson);
+            _store.WriteRaw(_store.LifetimePath, lifeJson);
+            _store.WriteRaw(_store.SettingsPath, settingsJson);
+        }
+    }
+
+    /// <summary>周期自动保存：丢到后台线程，不占用 UI/鼠标钩子线程。</summary>
+    public void RequestSave() => Task.Run(Save);
+
+    /// <summary>2s 心跳：先处理跨天，再把无锁累计的移动里程并入今日数据。</summary>
+    private void FlushMoveDistance()
     {
         lock (_gate)
         {
-            _store.SaveDay(Today);
-            _store.SaveLifetime(Lifetime);
-            _store.SaveSettings(Settings);
+            EnsureDayLocked();
+            FlushMovePendingLocked();
         }
+    }
+
+    /// <summary>把鼠标钩子线程无锁累加的里程取出并写入今日统计（调用方须持有 _gate）。</summary>
+    private void FlushMovePendingLocked()
+    {
+        long px = Interlocked.Exchange(ref _movePxPending, 0);
+        if (px > 0) Today.MovePx += px;
     }
 
     /// <summary>清空全部统计并从零开始（设置不变）。</summary>
@@ -299,6 +344,7 @@ public sealed class StatsEngine : IDisposable
             Today = new DayStats { Date = _date };
             Lifetime = new LifetimeStats();
             _hasLastPoint = false;
+            Interlocked.Exchange(ref _movePxPending, 0);
             _currentApp = null;
             _lastInputAt = null;
             _keyEvents.Clear();
@@ -344,6 +390,8 @@ public sealed class StatsEngine : IDisposable
 
     private void ArchiveAndResetCycleLocked()
     {
+        // 先把尚未刷入的移动里程并入当前周期，保证归档快照完整。
+        FlushMovePendingLocked();
         try { _store.ArchiveDay(Today); } catch { }
 
         Today = new DayStats { Date = _date };
@@ -371,8 +419,19 @@ public sealed class StatsEngine : IDisposable
             _currentApp = null;
             return;
         }
-        _currentApp = ForegroundApp.GetProcessName();
+
+        var info = ForegroundApp.GetForegroundApp();
+        _currentApp = info?.Name;
+        if (!string.IsNullOrWhiteSpace(info?.ExePath) && !string.IsNullOrWhiteSpace(info?.Name))
+            _appExePaths[info.Name] = info.ExePath!;
     }
+
+    /// <summary>查询本次运行缓存的某进程 exe 路径（界面解析图标/中文名用）。</summary>
+    public string? TryGetAppExePath(string processName) =>
+        !string.IsNullOrWhiteSpace(processName) &&
+        _appExePaths.TryGetValue(processName, out var path)
+            ? path
+            : null;
 
     private AppCount GetOrCreateAppLocked(string name)
     {
@@ -389,6 +448,7 @@ public sealed class StatsEngine : IDisposable
         var today = DateTime.Now.ToString("yyyy-MM-dd");
         if (today == _date) return;
 
+        FlushMovePendingLocked();
         _store.SaveDay(Today);
         Today = _store.LoadDay(today);
         _date = today;

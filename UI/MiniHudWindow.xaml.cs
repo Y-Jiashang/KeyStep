@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -137,7 +139,7 @@ public partial class MiniHudWindow : Window
         }
         else
         {
-            var work = SystemParameters.WorkArea;
+            var work = CurrentWorkArea();
             Left = work.Right - Width - 20;
             Top = work.Bottom - Height - 120;
         }
@@ -178,15 +180,13 @@ public partial class MiniHudWindow : Window
         string? app = null;
         if (showApp)
         {
-            app = _engine.CurrentAppName;
-            if (!string.IsNullOrWhiteSpace(app))
+            var raw = _engine.CurrentAppName;
+            if (!string.IsNullOrWhiteSpace(raw))
             {
-                if (app.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    app = app[..^4];
-            }
-            else
-            {
-                app = null;
+                if (raw.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    raw = raw[..^4];
+                // 仅使用应用页已解析好的中文名缓存，HUD 高频刷新不主动做磁盘/图标 IO。
+                app = AppDisplay.GetCachedName(raw) ?? raw;
             }
         }
 
@@ -249,8 +249,8 @@ public partial class MiniHudWindow : Window
     /// <summary>拖动结束后，若靠近左右边缘则吸附。</summary>
     private void SnapToEdge()
     {
-        var work = SystemParameters.WorkArea;
-        const double threshold = 72;
+        var work = CurrentWorkArea();
+        const double threshold = 96;
 
         if (Left - work.Left <= threshold)
         {
@@ -277,7 +277,7 @@ public partial class MiniHudWindow : Window
 
     private void UpdateDockState()
     {
-        var work = SystemParameters.WorkArea;
+        var work = CurrentWorkArea();
         if (Left <= work.Left + 6)
         {
             _docked = true;
@@ -304,7 +304,7 @@ public partial class MiniHudWindow : Window
         _animating = true;
         _hideTimer.Stop();
 
-        var work = SystemParameters.WorkArea;
+        var work = CurrentWorkArea();
         double targetLeft = _dockSide == "left"
             ? work.Left + 2
             : work.Right - PeekWidth - 2;
@@ -332,7 +332,7 @@ public partial class MiniHudWindow : Window
         _animating = true;
         _hideTimer.Stop();
 
-        var work = SystemParameters.WorkArea;
+        var work = CurrentWorkArea();
         double targetLeft = _dockSide == "left"
             ? work.Left + 2
             : work.Right - ExpandedWidth - 2;
@@ -371,11 +371,73 @@ public partial class MiniHudWindow : Window
         _engine.Settings.WindowTop = Top;
     }
 
+    /// <summary>保存的位置是否仍落在虚拟桌面（含副屏负坐标）附近，避免换显示器后丢失。</summary>
     private static bool IsOnScreen(double left, double top)
     {
-        var work = SystemParameters.WorkArea;
-        return left >= work.Left - 120 && left <= work.Right - 40 &&
-               top >= work.Top - 40 && top <= work.Bottom - 40;
+        double vx = SystemParameters.VirtualScreenLeft;
+        double vy = SystemParameters.VirtualScreenTop;
+        double vRight = vx + SystemParameters.VirtualScreenWidth;
+        double vBottom = vy + SystemParameters.VirtualScreenHeight;
+
+        return left >= vx - 160 && left <= vRight - 40 &&
+               top >= vy - 40 && top <= vBottom - 40;
+    }
+
+    // ---- 多显示器工作区：贴边/收起/展开都以窗口当前所在屏幕为准 ----
+
+    private const uint MonitorDefaultToNearest = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public int CbSize;
+        public NativeRect RcMonitor;
+        public NativeRect RcWork;
+        public uint DwFlags;
+    }
+
+    /// <summary>取窗口当前所在显示器的工作区（WPF 设备无关单位）；失败回退主屏。</summary>
+    private Rect CurrentWorkArea()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                var hMonitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+                var mi = new MonitorInfo { CbSize = Marshal.SizeOf<MonitorInfo>() };
+                if (hMonitor != IntPtr.Zero && GetMonitorInfo(hMonitor, ref mi))
+                {
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                    double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+                    return new Rect(
+                        mi.RcWork.Left / sx,
+                        mi.RcWork.Top / sy,
+                        (mi.RcWork.Right - mi.RcWork.Left) / sx,
+                        (mi.RcWork.Bottom - mi.RcWork.Top) / sy);
+                }
+            }
+        }
+        catch { }
+
+        return SystemParameters.WorkArea;
     }
 
     private void BuildMenu()

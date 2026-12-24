@@ -13,8 +13,8 @@ public enum MouseKind
     Move
 }
 
-/// <summary>一次鼠标低级钩子事件的精简数据。</summary>
-public sealed class InputMouseData
+/// <summary>一次鼠标低级钩子事件的精简数据（值类型，避免高频移动产生堆分配）。</summary>
+public struct InputMouseData
 {
     public MouseKind Kind;
     public int X;

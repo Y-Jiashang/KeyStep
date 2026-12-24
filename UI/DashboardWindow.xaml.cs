@@ -78,7 +78,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.4.0";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.5.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -787,6 +787,7 @@ public partial class DashboardWindow : Window
 
         long max = Math.Max(1, _appSortByTime ? apps[0].Sec : apps[0].Ops);
         string barColor = _appSortByTime ? "#34C759" : "#7AB8FF";
+        var pendingDisplay = new List<(string, string?)>();
 
         foreach (var a in apps)
         {
@@ -795,27 +796,83 @@ public partial class DashboardWindow : Window
                 ? $"{FormatDuration(a.Sec)} · 键 {UiFormat.Compact(a.Key)} · 鼠 {UiFormat.Compact(a.Click)}"
                 : $"键 {UiFormat.Compact(a.Key)} · 鼠 {UiFormat.Compact(a.Click)} · {FormatDuration(a.Sec)}";
 
+            var display = AppDisplay.GetImmediate(a.Name);
+            if (!display.Resolved)
+                pendingDisplay.Add((a.Name, _engine.TryGetAppExePath(a.Name)));
+
             var grid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(188) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var name = new TextBlock
             {
-                Text = a.Name,
+                Text = display.Name,
                 FontSize = 12,
                 Foreground = Brush("#3A3A3C"),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 140
+                MaxWidth = 118
             };
+
+            // 有真实 exe 图标用图标；取不到时用首字圆角占位，保持胶囊视觉统一。
+            FrameworkElement icon;
+            if (display.Icon != null)
+            {
+                var img = new Image
+                {
+                    Source = display.Icon,
+                    Width = 16,
+                    Height = 16,
+                    Margin = new Thickness(0, 0, 7, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                icon = img;
+            }
+            else
+            {
+                string initial = string.IsNullOrWhiteSpace(display.Name)
+                    ? "?"
+                    : display.Name.Trim()[0].ToString().ToUpperInvariant();
+                icon = new Border
+                {
+                    Width = 16,
+                    Height = 16,
+                    CornerRadius = new CornerRadius(4),
+                    Margin = new Thickness(0, 0, 7, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Background = Brush("#ECECF1"),
+                    Child = new TextBlock
+                    {
+                        Text = initial,
+                        FontSize = 9,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Brush("#6E6E73"),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
+                    }
+                };
+            }
+
+            var pillContent = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            pillContent.Children.Add(icon);
+            pillContent.Children.Add(name);
+
             var pill = new Border
             {
                 Style = (Style)FindResource("Pill"),
                 Margin = new Thickness(0, 0, 12, 0),
-                MaxWidth = 166,
-                Child = name,
-                ToolTip = a.Name
+                MaxWidth = 184,
+                Child = pillContent,
+                ToolTip = display.Resolved &&
+                          !string.Equals(display.Name, a.Name, StringComparison.OrdinalIgnoreCase)
+                    ? $"{display.Name}（{a.Name}.exe）"
+                    : a.Name
             };
             Grid.SetColumn(pill, 0);
             grid.Children.Add(pill);
@@ -846,6 +903,16 @@ public partial class DashboardWindow : Window
             grid.Children.Add(num);
 
             AppRanks.Children.Add(grid);
+        }
+
+        // 图标/中文名在后台解析，完成后回到 UI 线程重绘一次；解析期间不阻塞面板与输入钩子。
+        if (pendingDisplay.Count > 0)
+        {
+            AppDisplay.RequestResolveMany(pendingDisplay, () =>
+            {
+                if (AppRanks != null && PageApps.Visibility == Visibility.Visible)
+                    RenderApps();
+            });
         }
     }
 

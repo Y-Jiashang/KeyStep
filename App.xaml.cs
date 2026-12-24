@@ -95,7 +95,8 @@ public partial class App : Application
         _tray = new TrayService(this);
 
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        _saveTimer.Tick += (_, _) => _engine.Save();
+        // 后台保存，避免周期性磁盘写入占用 UI/鼠标钩子线程造成顿挫。
+        _saveTimer.Tick += (_, _) => _engine.RequestSave();
         _saveTimer.Start();
 
         // 周期任务：久坐 / 喝水提醒。
