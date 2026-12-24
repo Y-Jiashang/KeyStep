@@ -46,7 +46,8 @@
             <DropShadowEffect x:Name="HudShadow" BlurRadius="16" ShadowDepth="3" Opacity="0.38" Color="Black"/>
         </Border.Effect>
 
-        <StackPanel>
+        <Grid>
+         <StackPanel x:Name="MainPanel">
             <Grid Margin="0,0,0,3">
                 <Path Width="11" Height="11" Stretch="Uniform" HorizontalAlignment="Left"
                       Stroke="{DynamicResource KeyIconBrush}" StrokeThickness="1.2" StrokeStartLineCap="Round"
@@ -98,6 +99,20 @@
                            VerticalAlignment="Center"
                            FontFamily="Segoe UI, Microsoft YaHei UI"/>
             </StackPanel>
-        </StackPanel>
+         </StackPanel>
+
+            <!-- 贴边收起后露出的小把手 -->
+            <Border x:Name="CollapsedBar" Visibility="Collapsed" Width="10" Height="42"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Width="7" Height="13" Stretch="Uniform"
+                      Stroke="{DynamicResource SubTextBrush}" StrokeThickness="1.7"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                      Data="M6,1 L1.5,6.5 L6,12">
+                    <Path.RenderTransform>
+                        <ScaleTransform x:Name="ChevronFlip" ScaleX="1"/>
+                    </Path.RenderTransform>
+                </Path>
+            </Border>
+        </Grid>
     </Border>
 </Window>

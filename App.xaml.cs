@@ -98,7 +98,7 @@ public partial class App : Application
         _saveTimer.Tick += (_, _) => _engine.Save();
         _saveTimer.Start();
 
-        // 周期任务：久坐 / 喝水提醒、目标达成通知、每日自动备份检查。
+        // 周期任务：久坐 / 喝水提醒。
         _periodicTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
         _periodicTimer.Tick += (_, _) => RunPeriodicTasks();
         _periodicTimer.Start();
@@ -106,6 +106,41 @@ public partial class App : Application
         // 调试/深链：KeyStep.exe --dashboard 启动时直接打开面板。
         if (e.Args.Any(a => string.Equals(a, "--dashboard", StringComparison.OrdinalIgnoreCase)))
             OpenDashboard();
+
+        ScheduleSilentUpdateCheck();
+    }
+
+    /// <summary>启动后延迟静默检查一次更新；同一版本只托盘提醒一次，离线或失败均不打扰。</summary>
+    private void ScheduleSilentUpdateCheck()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(12));
+
+                var settings = Engine.Settings;
+                if (!settings.AutoCheckUpdates) return;
+
+                var av = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+                var current = av != null
+                    ? new Version(av.Major, av.Minor, av.Build)
+                    : new Version(0, 0, 0);
+
+                var info = await new UpdateService(current).CheckLatestAsync();
+                if (info == null || info.LatestVersion <= current) return;
+                if (string.Equals(settings.LastUpdateNotifiedTag, info.Tag, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                settings.LastUpdateNotifiedTag = info.Tag;
+                Engine.Save();
+
+                Dispatcher.Invoke(() => _tray?.Notify(
+                    "发现 KeyStep 新版本",
+                    $"{info.Tag} 已发布，可在「设置 → 软件更新」中下载并安装。"));
+            }
+            catch { /* 静默检查失败不影响使用 */ }
+        });
     }
 
     public void OpenDashboard()

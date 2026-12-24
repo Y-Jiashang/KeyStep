@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using KeyStep.Core;
 
@@ -13,10 +14,18 @@ public partial class MiniHudWindow : Window
     private readonly StatsEngine _engine;
     private readonly NetSpeedSampler _net = new();
     private readonly DispatcherTimer _refreshTimer;
-    private readonly DispatcherTimer _fadeTimer;
+    private readonly DispatcherTimer _hideTimer;
+
+    private const double ExpandedWidth = 112;
+    private const double PeekWidth = 20;
+    private static readonly Thickness ExpandedPadding = new(10, 8, 10, 8);
+    private static readonly Thickness PeekPadding = new(3, 6, 3, 6);
 
     private bool _docked;
+    private string? _dockSide; // "left" / "right" / null
     private bool _mouseOver;
+    private bool _collapsed;
+    private bool _animating;
     public bool AllowClose { get; set; }
 
     public MiniHudWindow(App app)
@@ -35,12 +44,12 @@ public partial class MiniHudWindow : Window
         _refreshTimer.Tick += (_, _) => RefreshNumbers();
         _refreshTimer.Start();
 
-        _fadeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
-        _fadeTimer.Tick += (_, _) =>
+        _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
+        _hideTimer.Tick += (_, _) =>
         {
-            _fadeTimer.Stop();
-            if (_docked && !_mouseOver)
-                Opacity = BaseOpacity() * 0.3;
+            _hideTimer.Stop();
+            if (_docked && !_mouseOver && AutoHideEnabled)
+                CollapseToEdge();
         };
 
         RefreshNumbers();
@@ -48,14 +57,19 @@ public partial class MiniHudWindow : Window
 
     private double BaseOpacity() => Math.Clamp(_engine.Settings.WindowOpacity, 0.3, 1.0);
 
+    private bool AutoHideEnabled => _engine.Settings.HudAutoHide;
+
     /// <summary>设置面板调整透明度/网速/主题后立即应用。</summary>
     public void RefreshAppearance()
     {
-        _fadeTimer.Stop();
+        _hideTimer.Stop();
         Opacity = BaseOpacity();
         ApplyNetworkVisibility();
         UpdateExtras();
         ApplyTheme();
+
+        if (!AutoHideEnabled && _collapsed)
+            ExpandFromEdge();
     }
 
     /// <summary>按设置切换深/浅玻璃配色（替换 DynamicResource 资源）。</summary>
@@ -195,6 +209,8 @@ public partial class MiniHudWindow : Window
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_engine.Settings.WindowLocked) return;
+        // 展开/收起动画进行中不进入拖动，避免位置动画与 DragMove 抢占 Left。
+        if (_animating) return;
         try
         {
             DragMove();
@@ -209,17 +225,24 @@ public partial class MiniHudWindow : Window
     private void Window_MouseEnter(object sender, MouseEventArgs e)
     {
         _mouseOver = true;
-        _fadeTimer.Stop();
+        _hideTimer.Stop();
         Opacity = BaseOpacity();
+        if (_collapsed)
+            ExpandFromEdge();
     }
 
     private void Window_MouseLeave(object sender, MouseEventArgs e)
     {
         _mouseOver = false;
-        if (_docked)
+        ScheduleCollapse();
+    }
+
+    private void ScheduleCollapse()
+    {
+        if (_docked && !_collapsed && AutoHideEnabled && !_mouseOver)
         {
-            _fadeTimer.Stop();
-            _fadeTimer.Start();
+            _hideTimer.Stop();
+            _hideTimer.Start();
         }
     }
 
@@ -231,42 +254,119 @@ public partial class MiniHudWindow : Window
 
         if (Left - work.Left <= threshold)
         {
+            _dockSide = "left";
             Left = work.Left + 2;
             _docked = true;
         }
         else if (work.Right - (Left + Width) <= threshold)
         {
-            Left = work.Right - Width - 2;
+            _dockSide = "right";
+            Left = work.Right - ExpandedWidth - 2;
             _docked = true;
         }
         else
         {
             _docked = false;
+            _dockSide = null;
         }
 
         Top = Math.Clamp(Top, work.Top, work.Bottom - ActualHeight);
         SavePosition();
-
-        if (!_mouseOver && _docked)
-        {
-            _fadeTimer.Stop();
-            _fadeTimer.Start();
-        }
-        else
-        {
-            Opacity = BaseOpacity();
-        }
+        ScheduleCollapse();
     }
 
     private void UpdateDockState()
     {
         var work = SystemParameters.WorkArea;
-        _docked = Left <= work.Left + 6 || Left + Width >= work.Right - 6;
+        if (Left <= work.Left + 6)
+        {
+            _docked = true;
+            _dockSide = "left";
+        }
+        else if (Left + Width >= work.Right - 6)
+        {
+            _docked = true;
+            _dockSide = "right";
+        }
+        else
+        {
+            _docked = false;
+            _dockSide = null;
+        }
+    }
+
+    /// <summary>贴边且鼠标离开后，把悬浮窗缩成边缘小条。</summary>
+    private void CollapseToEdge()
+    {
+        if (_collapsed || !_docked || _dockSide == null) return;
+
+        _collapsed = true;
+        _animating = true;
+        _hideTimer.Stop();
+
+        var work = SystemParameters.WorkArea;
+        double targetLeft = _dockSide == "left"
+            ? work.Left + 2
+            : work.Right - PeekWidth - 2;
+
+        Glass.Padding = PeekPadding;
+        ChevronFlip.ScaleX = _dockSide == "left" ? -1 : 1;
+
+        CollapsedBar.Visibility = Visibility.Visible;
+        CollapsedBar.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
+
+        var contentFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(90));
+        contentFade.Completed += (_, _) => MainPanel.Visibility = Visibility.Collapsed;
+        MainPanel.BeginAnimation(OpacityProperty, contentFade);
+
+        AnimateWindow(PeekWidth, targetLeft, 180);
+    }
+
+    /// <summary>鼠标悬停小条时滑回完整悬浮窗。</summary>
+    private void ExpandFromEdge()
+    {
+        if (!_collapsed) return;
+
+        _collapsed = false;
+        _animating = true;
+        _hideTimer.Stop();
+
+        var work = SystemParameters.WorkArea;
+        double targetLeft = _dockSide == "left"
+            ? work.Left + 2
+            : work.Right - ExpandedWidth - 2;
+
+        Glass.Padding = ExpandedPadding;
+        CollapsedBar.Visibility = Visibility.Collapsed;
+        CollapsedBar.BeginAnimation(OpacityProperty, null);
+
+        MainPanel.Visibility = Visibility.Visible;
+        MainPanel.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+
+        AnimateWindow(ExpandedWidth, targetLeft, 200);
+    }
+
+    private void AnimateWindow(double toWidth, double toLeft, int ms)
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var widthAnim = new DoubleAnimation(toWidth, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease };
+        var leftAnim = new DoubleAnimation(toLeft, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease };
+
+        widthAnim.Completed += (_, _) =>
+        {
+            _animating = false;
+            if (!_collapsed) SavePosition();
+        };
+
+        BeginAnimation(WidthProperty, widthAnim);
+        BeginAnimation(LeftProperty, leftAnim);
     }
 
     private void SavePosition()
     {
-        if (!IsLoaded) return;
+        if (!IsLoaded || _collapsed || _animating) return;
         _engine.Settings.WindowLeft = Left;
         _engine.Settings.WindowTop = Top;
     }
@@ -285,6 +385,7 @@ public partial class MiniHudWindow : Window
         var miOpen = new MenuItem { Header = "打开 KeyStep 面板" };
         var miPause = new MenuItem { Header = "暂停计数" };
         var miLock = new MenuItem { Header = "锁定悬浮窗位置", IsCheckable = true };
+        var miAutoHide = new MenuItem { Header = "贴边自动隐藏", IsCheckable = true };
         var miLight = new MenuItem { Header = "浅色外观", IsCheckable = true };
         var miHide = new MenuItem { Header = "隐藏悬浮窗" };
         var miExit = new MenuItem { Header = "退出" };
@@ -295,6 +396,13 @@ public partial class MiniHudWindow : Window
         {
             _engine.Settings.WindowLocked = miLock.IsChecked;
             _engine.Save();
+        };
+        miAutoHide.Click += (_, _) =>
+        {
+            _engine.Settings.HudAutoHide = miAutoHide.IsChecked;
+            _engine.Save();
+            if (!miAutoHide.IsChecked && _collapsed)
+                ExpandFromEdge();
         };
         miLight.Click += (_, _) =>
         {
@@ -309,6 +417,7 @@ public partial class MiniHudWindow : Window
         menu.Items.Add(miPause);
         menu.Items.Add(new Separator());
         menu.Items.Add(miLock);
+        menu.Items.Add(miAutoHide);
         menu.Items.Add(miLight);
         menu.Items.Add(miHide);
         menu.Items.Add(new Separator());
@@ -321,6 +430,7 @@ public partial class MiniHudWindow : Window
         {
             miPause.Header = _engine.Settings.Paused ? "继续计数" : "暂停计数";
             miLock.IsChecked = _engine.Settings.WindowLocked;
+            miAutoHide.IsChecked = _engine.Settings.HudAutoHide;
             miLight.IsChecked = _engine.Settings.HudTheme == "light";
         }
     }

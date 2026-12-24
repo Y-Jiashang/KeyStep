@@ -36,6 +36,9 @@ public sealed class Settings
     /// <summary>悬浮窗是否显示当前前台应用名。</summary>
     public bool HudShowApp { get; set; } = false;
 
+    /// <summary>悬浮窗贴边后是否自动缩进隐藏为边缘小条。</summary>
+    public bool HudAutoHide { get; set; } = true;
+
     /// <summary>是否开启久坐/休息提醒（按实际活跃时长计时）。</summary>
     public bool RestReminderEnabled { get; set; } = false;
 
@@ -69,4 +72,10 @@ public sealed class Settings
     /// <summary>悬浮窗位置（DIP），为空时使用默认右下角。</summary>
     public double? WindowLeft { get; set; }
     public double? WindowTop { get; set; }
+
+    /// <summary>是否在启动后静默检查新版本。</summary>
+    public bool AutoCheckUpdates { get; set; } = true;
+
+    /// <summary>已弹过更新提醒的版本标签，避免同一版本重复打扰。</summary>
+    public string LastUpdateNotifiedTag { get; set; } = "";
 }

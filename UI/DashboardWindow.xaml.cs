@@ -22,6 +22,11 @@ public partial class DashboardWindow : Window
     private int _trendRange = 7;
     private bool _appSortByTime = true;
 
+    private readonly UpdateService _updater;
+    private UpdateInfo? _updateInfo;
+    private string? _downloadedInstaller;
+    private bool _downloading;
+
     // 最大化前的窗口还原矩形
     private bool _maximized;
     private double _normLeft, _normTop, _normWidth, _normHeight;
@@ -53,7 +58,10 @@ public partial class DashboardWindow : Window
 
         InitializeComponent();
 
-        VersionText.Text = "v" + GetVersion();
+        string ver = GetVersion();
+        VersionText.Text = "v" + ver;
+        UpdateCurrentVersion.Text = "当前版本 v" + ver;
+        _updater = new UpdateService(Version.TryParse(ver, out var cv) ? cv : new Version(1, 4, 0));
         InitSettings();
 
         HourCanvas.SizeChanged += (_, _) => { if (PageOverview.Visibility == Visibility.Visible) RenderOverview(); };
@@ -70,7 +78,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.3.0";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.4.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -944,6 +952,8 @@ public partial class DashboardWindow : Window
         ChkHudKpm.IsChecked = s.HudShowKpm;
         ChkHudApp.IsChecked = s.HudShowApp;
         ChkLockHud.IsChecked = s.WindowLocked;
+        ChkHudAutoHide.IsChecked = s.HudAutoHide;
+        ChkAutoUpdate.IsChecked = s.AutoCheckUpdates;
         ChkAutoStart.IsChecked = s.AutoStart;
         OpacitySlider.Value = Math.Clamp(s.WindowOpacity, 0.3, 1);
         OpacityValue.Text = $"{OpacitySlider.Value * 100:0}%";
@@ -971,6 +981,8 @@ public partial class DashboardWindow : Window
         s.HudShowKpm = ChkHudKpm.IsChecked == true;
         s.HudShowApp = ChkHudApp.IsChecked == true;
         s.WindowLocked = ChkLockHud.IsChecked == true;
+        s.HudAutoHide = ChkHudAutoHide.IsChecked == true;
+        s.AutoCheckUpdates = ChkAutoUpdate.IsChecked == true;
         _engine.Save();
         _app.RefreshHudAppearance();
     }
@@ -1091,6 +1103,129 @@ public partial class DashboardWindow : Window
 
         _engine.ResetCycleNow();
         RefreshAll();
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdateBtn.IsEnabled = false;
+        CheckUpdateBtn.Content = "检查中…";
+        UpdateStatus.Text = "正在连接更新服务器…";
+        try
+        {
+            var info = await _updater.CheckLatestAsync();
+            if (info == null)
+            {
+                UpdateStatus.Text = "暂未发现可下载的安装包，可稍后到 GitHub Releases 查看。";
+                UpdatePanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (!_updater.IsNewer(info))
+            {
+                UpdateStatus.Text = $"已是最新版本（v{GetVersion()}）。";
+                UpdatePanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _updateInfo = info;
+            _downloadedInstaller = null;
+            UpdateStatus.Text = $"发现新版本 {info.Tag}";
+            UpdateTitle.Text = $"新版本 {info.Tag}";
+            UpdateNotes.Text = string.IsNullOrWhiteSpace(info.Notes) ? "暂无更新说明。" : info.Notes.Trim();
+            DownloadBar.Value = 0;
+            DownloadBar.Visibility = Visibility.Collapsed;
+            DownloadHint.Visibility = Visibility.Collapsed;
+            DownloadUpdateBtn.Visibility = Visibility.Visible;
+            DownloadUpdateBtn.IsEnabled = true;
+            DownloadUpdateBtn.Content = "下载新版本";
+            InstallUpdateBtn.Visibility = Visibility.Collapsed;
+            UpdatePanel.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            UpdateStatus.Text = "检查更新失败：" + ex.Message;
+            UpdatePanel.Visibility = Visibility.Collapsed;
+        }
+        finally
+        {
+            CheckUpdateBtn.IsEnabled = true;
+            CheckUpdateBtn.Content = "检查更新";
+        }
+    }
+
+    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateInfo == null || _downloading) return;
+
+        _downloading = true;
+        DownloadUpdateBtn.IsEnabled = false;
+        DownloadUpdateBtn.Content = "下载中…";
+        DownloadBar.Value = 0;
+        DownloadBar.Visibility = Visibility.Visible;
+        DownloadHint.Visibility = Visibility.Visible;
+        DownloadHint.Text = "正在下载安装包…";
+
+        try
+        {
+            string dest = UpdateService.GetDownloadPath(_updateInfo.Tag);
+            var progress = new Progress<double>(p =>
+            {
+                DownloadBar.Value = p;
+                DownloadHint.Text = $"已下载 {p * 100:0}%";
+            });
+
+            await _updater.DownloadAsync(_updateInfo, dest, progress);
+
+            _downloadedInstaller = dest;
+            DownloadHint.Text = "下载完成。点击「重启并安装」，KeyStep 将关闭并自动完成升级。";
+            DownloadUpdateBtn.Visibility = Visibility.Collapsed;
+            InstallUpdateBtn.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex)
+        {
+            DownloadHint.Text = "下载失败：" + ex.Message;
+            DownloadUpdateBtn.IsEnabled = true;
+            DownloadUpdateBtn.Content = "重试下载";
+        }
+        finally
+        {
+            _downloading = false;
+        }
+    }
+
+    private void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_downloadedInstaller) || !File.Exists(_downloadedInstaller))
+        {
+            MessageBox.Show("安装包不存在或已被清理，请重新下载。", "KeyStep 更新",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var choice = MessageBox.Show(
+            "将关闭 KeyStep 并启动安装，过程约十几秒，完成后会自动重新启动。是否继续？",
+            "重启并安装新版本", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (choice != MessageBoxResult.OK) return;
+
+        try
+        {
+            UpdateService.LaunchInstaller(_downloadedInstaller);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show("无法启动安装程序：" + ex.Message, "更新失败",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
+
+        // 给安装器一点时间完成 UAC 提权与初始化，再优雅退出（落盘数据、释放钩子）。
+        var delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+        delay.Tick += (s, _) =>
+        {
+            ((DispatcherTimer)s!).Stop();
+            _app.ExitApp();
+        };
+        delay.Start();
     }
 
     private void Backup_Click(object sender, RoutedEventArgs e)
