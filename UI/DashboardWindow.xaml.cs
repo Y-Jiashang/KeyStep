@@ -188,7 +188,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "1.9.0";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.0.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -215,7 +215,8 @@ public partial class DashboardWindow : Window
         }
 
         if (PageOverview.Visibility == Visibility.Visible) RenderOverview();
-        else if (PageApps.Visibility == Visibility.Visible) RenderApps();
+        else if (PageStats.Visibility == Visibility.Visible &&
+                 StatsAppsPanel.Visibility == Visibility.Visible) RenderApps();
     }
 
     public void RefreshAll()
@@ -237,41 +238,77 @@ public partial class DashboardWindow : Window
 
         PageOverview.Visibility = tag == "概览" ? Visibility.Visible : Visibility.Collapsed;
         PageTrend.Visibility = tag == "趋势" ? Visibility.Visible : Visibility.Collapsed;
-        PageKeyboard.Visibility = tag == "键盘热力图" ? Visibility.Visible : Visibility.Collapsed;
-        PageShortcuts.Visibility = tag == "快捷键榜" ? Visibility.Visible : Visibility.Collapsed;
-        PageApps.Visibility = tag == "应用统计" ? Visibility.Visible : Visibility.Collapsed;
+        PageStats.Visibility = tag == "统计" ? Visibility.Visible : Visibility.Collapsed;
         PageSettings.Visibility = tag == "设置" ? Visibility.Visible : Visibility.Collapsed;
 
         PageSubtitle.Text = tag switch
         {
             "概览" => DateTime.Now.ToString("yyyy 年 M 月 d 日 dddd", new CultureInfo("zh-CN")),
             "趋势" => $"{_trendShort}输入趋势",
-            "键盘热力图" => "今日各键敲击分布，颜色越深次数越多",
-            "快捷键榜" => "今日最常用的组合键，仅统计 Ctrl / Alt / Win 组合",
-            "应用统计" => "按当前前台应用汇总操作量与活跃时长，不记录输入内容",
+            "统计" => "键盘热力、快捷键与应用维度明细",
             "设置" => "悬浮窗、统计、提醒与数据管理",
             _ => ""
         };
 
         if (tag == "趋势") RenderTrend();
-        if (tag == "键盘热力图")
-        {
-            EnsureKeyboardBuilt();
-            UpdateHeatmap();
-        }
-        if (tag == "快捷键榜") RenderShortcuts();
-        if (tag == "应用统计") RenderApps();
+        if (tag == "统计") RenderCurrentStatsTab();
 
         var current = tag switch
         {
             "趋势" => PageTrend,
-            "键盘热力图" => PageKeyboard,
-            "快捷键榜" => PageShortcuts,
-            "应用统计" => PageApps,
+            "统计" => PageStats,
             "设置" => PageSettings,
             _ => PageOverview
         };
         PlayPageEnter(current);
+    }
+
+    /// <summary>统计页内分段：键盘热力 / 快捷键 / 应用排行。</summary>
+    private void StatsTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var tab = (sender as RadioButton)?.Tag as string ?? "keyboard";
+
+        StatsKeyboardPanel.Visibility = tab == "keyboard" ? Visibility.Visible : Visibility.Collapsed;
+        StatsShortcutsPanel.Visibility = tab == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
+        StatsAppsPanel.Visibility = tab == "apps" ? Visibility.Visible : Visibility.Collapsed;
+
+        RenderStatsTab(tab);
+    }
+
+    private void RenderCurrentStatsTab()
+    {
+        string tab =
+            StatsShortcutsPanel.Visibility == Visibility.Visible ? "shortcuts" :
+            StatsAppsPanel.Visibility == Visibility.Visible ? "apps" : "keyboard";
+        RenderStatsTab(tab);
+    }
+
+    private void RenderStatsTab(string tab)
+    {
+        if (tab == "keyboard")
+        {
+            EnsureKeyboardBuilt();
+            UpdateHeatmap();
+        }
+        else if (tab == "shortcuts")
+        {
+            RenderShortcuts();
+        }
+        else if (tab == "apps")
+        {
+            RenderApps();
+        }
+    }
+
+    /// <summary>概览“输入构成”卡片分段：鼠标分布 / 常用按键。</summary>
+    private void OverviewTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var tab = (sender as RadioButton)?.Tag as string ?? "mouse";
+        OverviewMousePanel.Visibility = tab == "mouse" ? Visibility.Visible : Visibility.Collapsed;
+        OverviewKeysPanel.Visibility = tab == "keys" ? Visibility.Visible : Visibility.Collapsed;
+        if (tab == "keys") BuildTopKeys();
     }
 
     // ============ 概览 ============
@@ -298,13 +335,17 @@ public partial class DashboardWindow : Window
 
     private void RenderExtras(DayStats d, LifetimeStats life)
     {
+        // 每日目标按“自然日”累计：即使设置了短周期自动重置/手动开新周期，
+        // 已归档的当天片段仍计入目标，不会出现目标反复归零。
+        var natural = _engine.GetNaturalToday();
+
         // 每日目标环
         long goal = _engine.Settings.DailyGoal;
-        double gp = goal > 0 ? Math.Clamp(d.KeyTotal / (double)goal, 0, 1) : 0;
+        double gp = goal > 0 ? Math.Clamp(natural.KeyTotal / (double)goal, 0, 1) : 0;
         const double ringR = 26;
         double circumference = 2 * Math.PI * ringR;
 
-        SetKpiAnimated(GoalValue, d.KeyTotal, UiFormat.Compact);
+        SetKpiAnimated(GoalValue, natural.KeyTotal, UiFormat.Compact);
         if (goal > 0)
         {
             GoalTotal.Text = "/ " + UiFormat.Compact(goal);
@@ -350,7 +391,8 @@ public partial class DashboardWindow : Window
         // 旧版本滚轮按净滚动累计可能为负，展示时取绝对值。
         WheelValue.Text = $"按 96 DPI 估算 · 滚轮 {UiFormat.Compact(Math.Abs(d.Wheel))} 格";
 
-        RenderCompare(d);
+        // 昨日同时段对比同样使用自然日小时分布，避免周期重置后今天前段被清空而误判下滑。
+        RenderCompare(natural);
     }
 
     /// <summary>今日当前已过小时 vs 昨日同一时段的键盘量，昨日数据按天缓存、跨天自动刷新。</summary>
@@ -550,6 +592,9 @@ public partial class DashboardWindow : Window
 
     private void BuildTopKeys()
     {
+        // “常用按键”分段折叠时无需每秒重建可视化树；切到该分段时会主动刷新一次。
+        if (OverviewKeysPanel.Visibility != Visibility.Visible) return;
+
         KeyRanks.Children.Clear();
         var top = _engine.TopKeys(10);
 
@@ -1202,7 +1247,9 @@ public partial class DashboardWindow : Window
         {
             AppDisplay.RequestResolveMany(pendingDisplay, () =>
             {
-                if (AppRanks != null && PageApps.Visibility == Visibility.Visible)
+                if (AppRanks != null &&
+                    PageStats.Visibility == Visibility.Visible &&
+                    StatsAppsPanel.Visibility == Visibility.Visible)
                     RenderApps();
             });
         }
@@ -1342,6 +1389,71 @@ public partial class DashboardWindow : Window
         catch { StorageText.Text = ""; }
 
         DataPathText.Text = "数据目录：" + _app.DataDir;
+
+        ChkMinimal.IsChecked = s.MinimalMode;
+        IgnoredBox.Text = s.IgnoredProcesses ?? "";
+        ApplyMinimal();
+
+        bool elevated = Environment.IsPrivilegedProcess;
+        RestartAdminBtn.Content = elevated ? "当前已是管理员权限" : "以管理员重启";
+        RestartAdminBtn.IsEnabled = !elevated;
+    }
+
+    /// <summary>极简模式：折叠目标环与段位卡，并回收目标卡所占列宽，避免留空列。</summary>
+    private void ApplyMinimal()
+    {
+        bool minimal = _engine.Settings.MinimalMode;
+        GoalCard.Visibility = minimal ? Visibility.Collapsed : Visibility.Visible;
+        GoalCol.Width = minimal
+            ? new GridLength(0)
+            : new GridLength(1.1, GridUnitType.Star);
+        MoveCard.Margin = minimal
+            ? new Thickness(0, 0, 8, 16)
+            : new Thickness(8, 0, 8, 16);
+        LevelCard.Visibility = minimal ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void Minimal_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.MinimalMode = ChkMinimal.IsChecked == true;
+        ApplyMinimal();
+        _engine.Save();
+    }
+
+    private void Ignored_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.IgnoredProcesses = (IgnoredBox.Text ?? "").Trim();
+        _engine.Save();
+    }
+
+    private void RestartAdmin_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrEmpty(exe)) return;
+
+            // 先等当前实例完全退出、释放单实例 Mutex，再以 runas 拉起提权实例；
+            // UAC 弹窗在旧进程退出后出现，避免两个实例抢 Mutex。
+            int pid = Environment.ProcessId;
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments =
+                    $"-NoProfile -WindowStyle Hidden -Command \"Wait-Process -Id {pid}; " +
+                    $"Start-Process -FilePath '{exe}' -Verb RunAs\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            Process.Start(psi);
+            Application.Current.Shutdown();
+        }
+        catch
+        {
+            // 用户取消 UAC 或启动失败时保留当前实例，不做打扰。
+        }
     }
 
     private void Setting_Changed(object sender, RoutedEventArgs e)
@@ -1475,7 +1587,7 @@ public partial class DashboardWindow : Window
     private void ResetCycle_Click(object sender, RoutedEventArgs e)
     {
         var r = MessageBox.Show(this,
-            "将把当前周期计数清零并重新计时。\n清零前会自动归档一份快照，累计总量和历史记录保留。\n确定开始新周期吗？",
+            "将把悬浮窗与当前周期计数清零并重新计时。\n清零前会自动归档一份快照，累计总量、每日目标、趋势与历史记录均保留（按自然日汇总）。\n确定开始新周期吗？",
             "开始新周期", MessageBoxButton.OKCancel, MessageBoxImage.Question);
         if (r != MessageBoxResult.OK) return;
 
@@ -1726,6 +1838,153 @@ public partial class DashboardWindow : Window
 
         CsvExporter.Save(dlg.FileName, CsvExporter.BuildKeyDetails(_engine.AllDays()));
         MessageBox.Show(this, "已导出：\n" + dlg.FileName, "KeyStep", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void ExportRange_Click(object sender, RoutedEventArgs e)
+    {
+        var range = ShowExportRangeDialog();
+        if (range == null) return;
+
+        var (start, end) = range.Value;
+        var days = _engine.AllDays()
+            .Where(d => DateTime.TryParse(d.Date, out var dt) &&
+                        dt.Date >= start.Date && dt.Date <= end.Date)
+            .ToList();
+
+        var dlg = new SaveFileDialog
+        {
+            FileName = $"KeyStep-每日汇总-{start:yyyyMMdd}-{end:yyyyMMdd}.csv",
+            Filter = "CSV 文件|*.csv"
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        CsvExporter.Save(dlg.FileName, CsvExporter.BuildDaily(days));
+        MessageBox.Show(this,
+            $"已导出 {start:yyyy-MM-dd} 至 {end:yyyy-MM-dd} 共 {days.Count} 天：\n" + dlg.FileName,
+            "KeyStep", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    /// <summary>轻量区间选择弹窗：起止日期 + 近 7/30 天/本月快捷项；取消返回 null。</summary>
+    private (DateTime Start, DateTime End)? ShowExportRangeDialog()
+    {
+        DateTime today = DateTime.Today;
+        DateTime start = today.AddDays(-29);
+
+        var win = new Window
+        {
+            Title = "按区间导出",
+            Width = 380,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Owner = this,
+            ResizeMode = ResizeMode.NoResize,
+            Background = Brush("#F5F5F7"),
+            FontFamily = FontFamily
+        };
+
+        var startPicker = new DatePicker { SelectedDate = start, Width = 150 };
+        var endPicker = new DatePicker { SelectedDate = today, Width = 150 };
+        var hint = new TextBlock
+        {
+            Text = "选择需要导出的起止日期（含首尾），周期归档会自动合并。",
+            FontSize = 11.5,
+            Foreground = Brush("#8E8E93"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 14)
+        };
+
+        void SetRange(DateTime a, DateTime b)
+        {
+            startPicker.SelectedDate = a;
+            endPicker.SelectedDate = b;
+        }
+
+        var quick = new WrapPanel { Margin = new Thickness(0, 0, 0, 16) };
+        foreach (var (label, qa, qbDate) in new[]
+                 {
+                     ("近 7 天", today.AddDays(-6), today),
+                     ("近 30 天", today.AddDays(-29), today),
+                     ("本月", new DateTime(today.Year, today.Month, 1), today)
+                 })
+        {
+            var quickBtn = new Button
+            {
+                Content = label,
+                Style = (Style)FindResource("GhostBtn"),
+                Margin = new Thickness(0, 0, 8, 8),
+                Padding = new Thickness(14, 6, 14, 6)
+            };
+            quickBtn.Click += (_, _) => SetRange(qa, qbDate);
+            quick.Children.Add(quickBtn);
+        }
+
+        var dateRow = new Grid();
+        dateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        dateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        dateRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var lbl1 = new TextBlock { Text = "起", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        var lbl2 = new TextBlock { Text = "止", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 0) };
+        Grid.SetColumn(lbl1, 0); Grid.SetColumn(startPicker, 1);
+        Grid.SetColumn(lbl2, 2); Grid.SetColumn(endPicker, 3);
+        dateRow.Children.Add(lbl1); dateRow.Children.Add(startPicker);
+        dateRow.Children.Add(lbl2); dateRow.Children.Add(endPicker);
+
+        var error = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = Brush("#FF3B30"),
+            Margin = new Thickness(0, 10, 0, 0),
+            Visibility = Visibility.Collapsed
+        };
+
+        (DateTime, DateTime)? result = null;
+        var btnRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 18, 0, 0)
+        };
+        var cancel = new Button { Content = "取消", Style = (Style)FindResource("GhostBtn"), Margin = new Thickness(0, 0, 10, 0) };
+        var ok = new Button { Content = "选择保存位置", Style = (Style)FindResource("PrimaryBtn") };
+        cancel.Click += (_, _) => { win.DialogResult = false; win.Close(); };
+        ok.Click += (_, _) =>
+        {
+            if (startPicker.SelectedDate is not DateTime a || endPicker.SelectedDate is not DateTime b)
+            {
+                error.Text = "请选择完整的起止日期。";
+                error.Visibility = Visibility.Visible;
+                return;
+            }
+            if (a.Date > b.Date)
+            {
+                error.Text = "开始日期不能晚于结束日期。";
+                error.Visibility = Visibility.Visible;
+                return;
+            }
+            result = (a.Date, b.Date);
+            win.DialogResult = true;
+            win.Close();
+        };
+        btnRow.Children.Add(cancel);
+        btnRow.Children.Add(ok);
+
+        var panel = new StackPanel { Margin = new Thickness(22, 20, 22, 20) };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "导出区间",
+            FontSize = 17,
+            FontWeight = FontWeights.Bold,
+            Foreground = Brush("#1D1D1F")
+        });
+        panel.Children.Add(hint);
+        panel.Children.Add(dateRow);
+        panel.Children.Add(quick);
+        panel.Children.Add(error);
+        panel.Children.Add(btnRow);
+        win.Content = panel;
+
+        return win.ShowDialog() == true ? result : null;
     }
 
     private void OpenDir_Click(object sender, RoutedEventArgs e)

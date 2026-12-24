@@ -12,6 +12,15 @@ public sealed class Settings
     /// <summary>是否按前台应用归集计数。默认关。</summary>
     public bool TrackApps { get; set; } = false;
 
+    /// <summary>
+    /// 忽略进程名单（exe 名，逗号/分号/换行分隔，大小写不敏感，可带或不带 .exe）。
+    /// 命中的前台程序（游戏、连点脚本、远程桌面等）不产生任何键鼠/里程/活跃/应用统计。
+    /// </summary>
+    public string IgnoredProcesses { get; set; } = "";
+
+    /// <summary>极简模式：隐藏每日目标环与段位卡等激励模块，只保留核心数据。</summary>
+    public bool MinimalMode { get; set; } = false;
+
     /// <summary>是否开机自启。</summary>
     public bool AutoStart { get; set; } = false;
 

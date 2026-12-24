@@ -18,6 +18,18 @@ public sealed class StatsEngine : IDisposable
     private string _date;
     private string? _currentApp;
 
+    // 今日已通过周期重置归档的片段累计（自然日口径）。实时 Today 只代表当前周期，
+    // 每日目标/趋势/对比等“自然日”视图 = 归档累计 + 当前周期，重置不会吞掉进度。
+    private string _archivedDate = "";
+    private DayStats _archivedDay = new();
+    private bool _hasArchivedToday;
+
+    // 忽略进程名单的解析缓存（设置变更后按原文比对并惰性重建）。
+    private string? _ignoreSource;
+    private HashSet<string> _ignoreSet = new(StringComparer.OrdinalIgnoreCase);
+    // 高频鼠标移动分支不抢统计锁，直接读这个由 2s 前台采样刷新的标记。
+    private volatile bool _foregroundIgnored;
+
     // 本次运行内见过的进程名 → exe 路径，供界面解析中文名与图标（不持久化）。
     private readonly ConcurrentDictionary<string, string> _appExePaths =
         new(StringComparer.OrdinalIgnoreCase);
@@ -59,6 +71,10 @@ public sealed class StatsEngine : IDisposable
         Today = _store.LoadDay(_date);
         Lifetime = _store.LoadLifetime();
 
+        // 汇总今天此前历次周期重置留下的归档片段（与当前主文件不重叠）。
+        _archivedDate = _date;
+        ReloadArchivedTodayLocked();
+
         // 每 2 秒刷新一次前台进程，并检查自动重置周期；关闭对应功能时几乎零开销。
         _appTimer = new Timer(_ =>
         {
@@ -78,6 +94,7 @@ public sealed class StatsEngine : IDisposable
         lock (_gate)
         {
             EnsureDayLocked();
+            if (IsIgnoredLocked()) return;
 
             Today.KeyTotal++;
             Lifetime.KeyTotal++;
@@ -113,6 +130,13 @@ public sealed class StatsEngine : IDisposable
         // 避免低级鼠标钩子被存盘/序列化阻塞而造成指针卡顿。
         if (e.Kind == MouseKind.Move)
         {
+            // 命中忽略进程时不计里程，并断开相邻点，避免切回正常窗口时产生大跳变。
+            if (_foregroundIgnored)
+            {
+                _hasLastPoint = false;
+                return;
+            }
+
             if (!Settings.TrackMouseDistance)
             {
                 _hasLastPoint = false;
@@ -139,6 +163,7 @@ public sealed class StatsEngine : IDisposable
         lock (_gate)
         {
             EnsureDayLocked();
+            if (IsIgnoredLocked()) return;
 
             bool isClick = true;
             switch (e.Kind)
@@ -279,6 +304,7 @@ public sealed class StatsEngine : IDisposable
                     !Settings.Paused &&
                     Settings.TrackApps &&
                     !string.IsNullOrEmpty(_currentApp) &&
+                    !IsIgnoredLocked() &&
                     _lastInputAt is { } inputAt &&
                     (now - inputAt).TotalSeconds <= 120)
                 {
@@ -347,8 +373,14 @@ public sealed class StatsEngine : IDisposable
             _hasLastPoint = false;
             Interlocked.Exchange(ref _movePxPending, 0);
             _currentApp = null;
+            _foregroundIgnored = false;
             _lastInputAt = null;
+            _lastAppTick = null;
             _keyEvents.Clear();
+            // 归档文件已被 ResetStats 删除，内存中的“今日归档累计”必须同步清零，
+            // 否则清空全部数据后目标环仍显示清空前的归档量。
+            _archivedDay = new DayStats { Date = _date };
+            _hasArchivedToday = false;
             Settings.LastResetAt = DateTime.Now.ToString("o");
             EnsureHourArraysLocked();
             _store.SaveDay(Today);
@@ -395,6 +427,11 @@ public sealed class StatsEngine : IDisposable
         FlushMovePendingLocked();
         try { _store.ArchiveDay(Today); } catch { }
 
+        // 累加进“今日已归档”，供每日目标/自然日视图使用，避免重置把目标进度清零。
+        if (_archivedDate != _date) ReloadArchivedTodayLocked();
+        DataStore.MergeInto(_archivedDay, Today);
+        _hasArchivedToday = DayHasContent(_archivedDay);
+
         Today = new DayStats { Date = _date };
         EnsureHourArraysLocked();
         _hasLastPoint = false;
@@ -407,31 +444,155 @@ public sealed class StatsEngine : IDisposable
         _store.SaveSettings(Settings);
     }
 
-    /// <summary>读取最近 N 天数据用于趋势图。</summary>
-    public List<DayStats> RecentDays(int days) => _store.LoadRecent(days);
+    /// <summary>
+    /// 今日“自然日”完整数据 = 已归档周期片段 + 当前周期。
+    /// 实时计数/HUD 仍直接读写 <see cref="Today"/>（重置即开始新周期）；
+    /// 每日目标、昨日对比、趋势等自然日口径使用本方法，重置不会吞掉当天进度。
+    /// 无归档片段时直接返回 <see cref="Today"/>（调用方只读，不修改）。
+    /// </summary>
+    public DayStats GetNaturalToday()
+    {
+        lock (_gate)
+        {
+            EnsureDayLocked();
+            if (!_hasArchivedToday) return Today;
 
-    /// <summary>读取全部日期数据（CSV 导出用）。</summary>
-    public List<DayStats> AllDays() => _store.LoadAll();
+            var result = new DayStats { Date = _date };
+            DataStore.MergeInto(result, _archivedDay);
+            DataStore.MergeInto(result, Today);
+            return result;
+        }
+    }
 
-    /// <summary>按日期读取单日数据（不存在返回 null），供“昨日同时段”等低频对比使用。</summary>
+    /// <summary>读取最近 N 天数据用于趋势图（已合并各日周期归档片段）。</summary>
+    public List<DayStats> RecentDays(int days)
+    {
+        var list = _store.LoadRecent(days);
+        var today = DateTime.Today.ToString("yyyy-MM-dd");
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Date == today)
+            {
+                list[i] = GetNaturalToday();
+            }
+            else
+            {
+                foreach (var part in _store.LoadArchiveParts(list[i].Date))
+                    DataStore.MergeInto(list[i], part);
+            }
+        }
+        return list;
+    }
+
+    /// <summary>读取全部日期数据（CSV 导出用，已合并周期归档片段）。</summary>
+    public List<DayStats> AllDays()
+    {
+        var result = new List<DayStats>();
+        var today = DateTime.Today.ToString("yyyy-MM-dd");
+        foreach (var date in _store.GetKnownDates())
+        {
+            if (date == today)
+            {
+                result.Add(GetNaturalToday());
+            }
+            else
+            {
+                result.Add(_store.LoadDayAggregated(date));
+            }
+        }
+        return result;
+    }
+
+    /// <summary>按日期读取单日完整数据（不存在返回 null），供“昨日同时段”等低频对比使用。</summary>
     public DayStats? TryGetDay(DateTime date)
     {
-        var path = _store.DayPath(date.ToString("yyyy-MM-dd"));
-        return File.Exists(path) ? _store.LoadDay(date.ToString("yyyy-MM-dd")) : null;
+        var ds = date.ToString("yyyy-MM-dd");
+        if (ds == DateTime.Today.ToString("yyyy-MM-dd"))
+            return GetNaturalToday();
+
+        var path = _store.DayPath(ds);
+        if (File.Exists(path))
+            return _store.LoadDayAggregated(ds);
+
+        var parts = _store.LoadArchiveParts(ds);
+        if (parts.Count == 0) return null;
+
+        var agg = new DayStats { Date = ds };
+        foreach (var p in parts) DataStore.MergeInto(agg, p);
+        return agg;
     }
+
+    private void ReloadArchivedTodayLocked()
+    {
+        _archivedDay = new DayStats { Date = _date };
+        foreach (var part in _store.LoadArchiveParts(_date))
+            DataStore.MergeInto(_archivedDay, part);
+        _hasArchivedToday = DayHasContent(_archivedDay);
+    }
+
+    private static bool DayHasContent(DayStats d) =>
+        d.KeyTotal > 0 || d.MouseTotal > 0 || d.Wheel > 0 ||
+        d.MovePx > 0 || d.ActiveSec > 0 ||
+        d.KeyCounts.Count > 0 || d.Shortcuts.Count > 0 || d.Apps.Count > 0;
 
     private void RefreshForegroundApp()
     {
-        if (!Settings.TrackApps)
+        // 忽略名单与应用统计是两件事：即使关闭“按应用统计”，也要低频采样前台进程，
+        // 否则无法识别需要忽略的游戏/脚本进程。每 2s 一次 GetForegroundWindow 开销极小。
+        var info = ForegroundApp.GetForegroundApp();
+        var name = info?.Name;
+        lock (_gate)
         {
-            _currentApp = null;
-            return;
+            _currentApp = name;
+            _foregroundIgnored = IsIgnoredLocked();
+
+            if (Settings.TrackApps &&
+                !string.IsNullOrWhiteSpace(info?.ExePath) &&
+                !string.IsNullOrWhiteSpace(name))
+            {
+                _appExePaths[name] = info!.ExePath!;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 判断当前前台进程是否在忽略名单内（调用方须持有 _gate）。
+    /// 名单支持逗号/分号/换行/中文标点分隔，进程名可带或不带 .exe，大小写不敏感。
+    /// </summary>
+    private bool IsIgnoredLocked()
+    {
+        var src = Settings.IgnoredProcesses ?? string.Empty;
+        if (!string.Equals(src, _ignoreSource, StringComparison.Ordinal))
+        {
+            _ignoreSet = BuildIgnoreSet(src);
+            _ignoreSource = src;
         }
 
-        var info = ForegroundApp.GetForegroundApp();
-        _currentApp = info?.Name;
-        if (!string.IsNullOrWhiteSpace(info?.ExePath) && !string.IsNullOrWhiteSpace(info?.Name))
-            _appExePaths[info.Name] = info.ExePath!;
+        if (_ignoreSet.Count == 0 || string.IsNullOrWhiteSpace(_currentApp))
+            return false;
+
+        return _ignoreSet.Contains(NormalizeProcessName(_currentApp!));
+    }
+
+    private static HashSet<string> BuildIgnoreSet(string src)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var parts = src.Split(new[] { ',', ';', '\n', '\r', '，', '；', '、' },
+            StringSplitOptions.RemoveEmptyEntries);
+        foreach (var p in parts)
+        {
+            var name = NormalizeProcessName(p.Trim());
+            if (!string.IsNullOrEmpty(name)) set.Add(name);
+        }
+        return set;
+    }
+
+    private static string NormalizeProcessName(string name)
+    {
+        name = name.Trim().Trim('"').Trim();
+        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            name = name[..^4];
+        return name;
     }
 
     /// <summary>查询本次运行缓存的某进程 exe 路径（界面解析图标/中文名用）。</summary>
@@ -462,6 +623,10 @@ public sealed class StatsEngine : IDisposable
         _date = today;
         _hasLastPoint = false;
         EnsureHourArraysLocked();
+
+        // 新一天的归档累计从零开始（旧天片段仍留在 archive 供历史聚合）。
+        _archivedDate = today;
+        ReloadArchivedTodayLocked();
     }
 
     private void EnsureHourArraysLocked()

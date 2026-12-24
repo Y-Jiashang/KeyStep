@@ -25,10 +25,11 @@
       <Grid.RowDefinitions>
         <RowDefinition Height="46"/>
         <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
 
       <!-- 极光光斑：为玻璃提供可折射的色彩底，仅由背景画刷绘制、不拦截鼠标 -->
-      <Border Grid.RowSpan="2" CornerRadius="18" IsHitTestVisible="False">
+      <Border Grid.RowSpan="3" CornerRadius="18" IsHitTestVisible="False">
         <Border.Background>
           <RadialGradientBrush Center="0.86,0.02" GradientOrigin="0.86,0.02" RadiusX="0.85" RadiusY="0.7">
             <GradientStop Color="#2E0A84FF" Offset="0"/>
@@ -36,7 +37,7 @@
           </RadialGradientBrush>
         </Border.Background>
       </Border>
-      <Border Grid.RowSpan="2" CornerRadius="18" IsHitTestVisible="False">
+      <Border Grid.RowSpan="3" CornerRadius="18" IsHitTestVisible="False">
         <Border.Background>
           <RadialGradientBrush Center="0.02,0.98" GradientOrigin="0.02,0.98" RadiusX="0.8" RadiusY="0.75">
             <GradientStop Color="#24BF5AF2" Offset="0"/>
@@ -44,7 +45,7 @@
           </RadialGradientBrush>
         </Border.Background>
       </Border>
-      <Border Grid.RowSpan="2" CornerRadius="18" IsHitTestVisible="False">
+      <Border Grid.RowSpan="3" CornerRadius="18" IsHitTestVisible="False">
         <Border.Background>
           <RadialGradientBrush Center="0.55,1.05" GradientOrigin="0.55,1.05" RadiusX="0.7" RadiusY="0.6">
             <GradientStop Color="#1A5AC8FA" Offset="0"/>
@@ -79,49 +80,8 @@
         </StackPanel>
       </Grid>
 
-      <Grid Grid.Row="1">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="212"/>
-          <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-
-        <!-- 侧边栏 -->
-        <Border Grid.Column="0" Background="{StaticResource SidebarGlassBrush}"
-                BorderBrush="{StaticResource SidebarLineBrush}" BorderThickness="0,0,1,0">
-          <Grid>
-            <Grid.RowDefinitions>
-              <RowDefinition Height="Auto"/>
-              <RowDefinition Height="*"/>
-              <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-
-            <StackPanel Grid.Row="0" Margin="20,6,0,14">
-              <TextBlock Text="KeyStep" FontSize="17" FontWeight="Bold" Foreground="#1D1D1F"/>
-              <TextBlock Text="键步 · 本地输入统计" FontSize="11" Foreground="#8E8E93" Margin="0,2,0,0"/>
-            </StackPanel>
-
-            <StackPanel Grid.Row="1">
-              <RadioButton x:Name="NavOverview" Style="{StaticResource NavItem}" IsChecked="True"
-                           Content="概览" Checked="Nav_Checked" Tag="概览"/>
-              <RadioButton x:Name="NavTrend" Style="{StaticResource NavItem}"
-                           Content="趋势" Checked="Nav_Checked" Tag="趋势"/>
-              <RadioButton x:Name="NavKeyboard" Style="{StaticResource NavItem}"
-                           Content="键盘热力图" Checked="Nav_Checked" Tag="键盘热力图"/>
-              <RadioButton x:Name="NavShortcuts" Style="{StaticResource NavItem}"
-                           Content="快捷键榜" Checked="Nav_Checked" Tag="快捷键榜"/>
-              <RadioButton x:Name="NavApps" Style="{StaticResource NavItem}"
-                           Content="应用统计" Checked="Nav_Checked" Tag="应用统计"/>
-              <RadioButton x:Name="NavSettings" Style="{StaticResource NavItem}"
-                           Content="设置" Checked="Nav_Checked" Tag="设置"/>
-            </StackPanel>
-
-            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.9.0" FontSize="10"
-                       Foreground="#B0B0B7" Margin="20,0,0,16"/>
-          </Grid>
-        </Border>
-
-        <!-- 内容 -->
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="28,4,28,24">
+      <!-- 内容（底部标签栏独立占一行） -->
+      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="28,4,28,12">
           <StackPanel>
 
             <!-- 页头 -->
@@ -177,13 +137,13 @@
 
               <Grid Margin="0,0,0,0">
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="1.1*"/>
+                  <ColumnDefinition x:Name="GoalCol" Width="1.1*"/>
                   <ColumnDefinition Width="1*"/>
                   <ColumnDefinition Width="1.15*"/>
                 </Grid.ColumnDefinitions>
 
                 <!-- 每日目标 -->
-                <Border Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,8,16">
+                <Border x:Name="GoalCard" Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,8,16">
                   <Grid>
                     <StackPanel VerticalAlignment="Center">
                       <TextBlock Text="今日目标" FontSize="12" Foreground="#8E8E93"/>
@@ -206,7 +166,7 @@
                 </Border>
 
                 <!-- 鼠标里程 / 滚轮 -->
-                <Border Grid.Column="1" Style="{StaticResource Card}" Margin="8,0,8,16">
+                <Border x:Name="MoveCard" Grid.Column="1" Style="{StaticResource Card}" Margin="8,0,8,16">
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="鼠标里程 · 估算" FontSize="12" Foreground="#8E8E93"/>
                     <StackPanel Orientation="Horizontal" Margin="0,7,0,4">
@@ -244,24 +204,27 @@
                 </StackPanel>
               </Border>
 
-              <Grid>
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="1.15*"/>
-                  <ColumnDefinition Width="1*"/>
-                </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,8,0">
-                  <StackPanel>
-                    <TextBlock Style="{StaticResource CardTitle}" Text="鼠标按键分布"/>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <Grid Margin="0,0,0,14">
+                    <TextBlock Style="{StaticResource CardTitle}" Text="输入构成" Margin="0"/>
+                    <Border HorizontalAlignment="Right" Background="#170A84FF" CornerRadius="8" Padding="2">
+                      <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="OverviewTabMouse" Style="{StaticResource SegItem}" IsChecked="True"
+                                     Content="鼠标分布" Checked="OverviewTab_Changed" Tag="mouse"/>
+                        <RadioButton x:Name="OverviewTabKeys" Style="{StaticResource SegItem}"
+                                     Content="常用按键" Checked="OverviewTab_Changed" Tag="keys"/>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                  <StackPanel x:Name="OverviewMousePanel">
                     <StackPanel x:Name="MouseBars"/>
                   </StackPanel>
-                </Border>
-                <Border Grid.Column="1" Style="{StaticResource Card}" Margin="8,0,0,0">
-                  <StackPanel>
-                    <TextBlock Style="{StaticResource CardTitle}" Text="常用按键 Top 10"/>
+                  <StackPanel x:Name="OverviewKeysPanel" Visibility="Collapsed">
                     <StackPanel x:Name="KeyRanks"/>
                   </StackPanel>
-                </Border>
-              </Grid>
+                </StackPanel>
+              </Border>
             </StackPanel>
 
             <!-- ============ 趋势 ============ -->
@@ -318,8 +281,8 @@
                </StackPanel>
               </Border>
 
-              <!-- 段位（从概览迁移至此） -->
-              <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+              <!-- 段位（极简模式可隐藏） -->
+              <Border x:Name="LevelCard" Style="{StaticResource Card}" Margin="0,16,0,0">
                 <Grid>
                   <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
@@ -344,8 +307,22 @@
               </Border>
             </StackPanel>
 
-            <!-- ============ 键盘热力图 ============ -->
-            <StackPanel x:Name="PageKeyboard" Visibility="Collapsed">
+            <!-- ============ 统计明细（键盘 / 快捷键 / 应用 分段切换） ============ -->
+            <StackPanel x:Name="PageStats" Visibility="Collapsed">
+              <Border Background="#170A84FF" CornerRadius="9" Padding="2"
+                      HorizontalAlignment="Left" Margin="0,0,0,16">
+                <StackPanel Orientation="Horizontal">
+                  <RadioButton x:Name="StatsTabKeyboard" Style="{StaticResource SegItem}" IsChecked="True"
+                               Content="键盘热力" Checked="StatsTab_Changed" Tag="keyboard"/>
+                  <RadioButton x:Name="StatsTabShortcuts" Style="{StaticResource SegItem}"
+                               Content="快捷键" Checked="StatsTab_Changed" Tag="shortcuts"/>
+                  <RadioButton x:Name="StatsTabApps" Style="{StaticResource SegItem}"
+                               Content="应用排行" Checked="StatsTab_Changed" Tag="apps"/>
+                </StackPanel>
+              </Border>
+
+              <!-- 键盘热力图 -->
+              <StackPanel x:Name="StatsKeyboardPanel">
               <Border Style="{StaticResource Card}">
                <StackPanel>
                 <Grid Margin="0,0,0,16">
@@ -366,10 +343,10 @@
                 <TextBlock Text="颜色越深代表该键按下次数越多；悬停可查看具体次数。" FontSize="11" Foreground="#A1A1A6" Margin="0,14,0,0"/>
                </StackPanel>
               </Border>
-            </StackPanel>
+              </StackPanel>
 
-            <!-- ============ 快捷键 ============ -->
-            <StackPanel x:Name="PageShortcuts" Visibility="Collapsed">
+              <!-- 快捷键 -->
+              <StackPanel x:Name="StatsShortcutsPanel" Visibility="Collapsed">
               <Border Style="{StaticResource Card}">
                <StackPanel>
                 <Grid Margin="0,0,0,6">
@@ -380,10 +357,10 @@
                 <StackPanel x:Name="ShortcutRanks"/>
                </StackPanel>
               </Border>
-            </StackPanel>
+              </StackPanel>
 
-            <!-- ============ 应用 ============ -->
-            <StackPanel x:Name="PageApps" Visibility="Collapsed">
+              <!-- 应用 -->
+              <StackPanel x:Name="StatsAppsPanel" Visibility="Collapsed">
               <Border Style="{StaticResource Card}">
                <StackPanel>
                 <Grid Margin="0,0,0,12">
@@ -406,6 +383,7 @@
                 <StackPanel x:Name="AppRanks"/>
                </StackPanel>
               </Border>
+              </StackPanel>
             </StackPanel>
 
             <!-- ============ 设置 ============ -->
@@ -462,7 +440,7 @@
                   <Grid Height="52">
                     <StackPanel VerticalAlignment="Center">
                       <TextBlock Style="{StaticResource RowLabel}" Text="显示当前应用"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="展示当前前台程序名，需开启按应用统计"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="在悬浮窗展示当前前台程序名（可在忽略名单中排除特定程序）"/>
                     </StackPanel>
                     <CheckBox x:Name="ChkHudApp" Style="{StaticResource Switch}" HorizontalAlignment="Right"
                               VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
@@ -561,13 +539,22 @@
                               VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
                   </Grid>
                   <Border Height="1" Background="#F0F0F3"/>
+                  <Grid Height="52">
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="极简模式"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="隐藏每日目标环与段位卡，只保留核心数据"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkMinimal" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="Minimal_Changed" Unchecked="Minimal_Changed"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
                   <Grid MinHeight="60">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*"/>
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
-                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v1.9.0"/>
+                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v2.0.0"/>
                       <TextBlock x:Name="UpdateStatus" Style="{StaticResource RowHint}" Text="检查是否有新版本"/>
                     </StackPanel>
                     <Button x:Name="CheckUpdateBtn" Grid.Column="1" Style="{StaticResource PrimaryBtn}"
@@ -597,6 +584,20 @@
                               Click="InstallUpdate_Click" Visibility="Collapsed"/>
                     </WrapPanel>
                   </StackPanel>
+
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <Grid MinHeight="60">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="管理员权限"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="普通权限可能无法统计管理员或 UAC 窗口中的输入；需要时可提权重启，会弹一次系统授权"/>
+                    </StackPanel>
+                    <Button x:Name="RestartAdminBtn" Grid.Column="1" Style="{StaticResource GhostBtn}"
+                            Content="以管理员重启" VerticalAlignment="Center" Click="RestartAdmin_Click"/>
+                  </Grid>
                 </StackPanel>
               </Border>
 
@@ -630,6 +631,13 @@
                     <CheckBox x:Name="ChkApps" Style="{StaticResource Switch}" HorizontalAlignment="Right"
                               VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
                   </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+                  <StackPanel Margin="0,12,0,14">
+                    <TextBlock Style="{StaticResource RowLabel}" Text="忽略进程名单"/>
+                    <TextBlock Style="{StaticResource RowHint}" Text="命中的前台程序不计键鼠、滚轮、移动里程与活跃时长，适合游戏、连点脚本、远程桌面等；多个用逗号或分号分隔，可省略 .exe，如 game, auto.exe"/>
+                    <TextBox x:Name="IgnoredBox" Style="{StaticResource AppleInput}" Margin="0,9,0,2"
+                             HorizontalAlignment="Stretch" LostFocus="Ignored_Changed"/>
+                  </StackPanel>
                   <Border Height="1" Background="#F0F0F3"/>
                   <Grid MinHeight="60">
                     <Grid.ColumnDefinitions>
@@ -673,8 +681,8 @@
                   <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
                     <Button x:Name="ResetCycleBtn" Style="{StaticResource PrimaryBtn}" Content="立即开始新周期"
                             Click="ResetCycle_Click"/>
-                    <TextBlock Text="清零今日/当前周期计数并重新计时" FontSize="11" Foreground="#A1A1A6"
-                               VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    <TextBlock Text="悬浮窗与实时计数开始新周期；每日目标、趋势与历史仍按自然日累计，归档可查" FontSize="11" Foreground="#A1A1A6"
+                               VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" MaxWidth="430"/>
                   </StackPanel>
                 </StackPanel>
               </Border>
@@ -760,8 +768,10 @@
                              TextWrapping="Wrap" Margin="0,0,0,14"/>
 
                   <WrapPanel>
-                    <Button x:Name="ExportDailyBtn" Style="{StaticResource PrimaryBtn}" Content="导出每日汇总"
+                    <Button x:Name="ExportDailyBtn" Style="{StaticResource PrimaryBtn}" Content="导出全部汇总"
                             Margin="0,0,10,10" Click="ExportDaily_Click"/>
+                    <Button x:Name="ExportRangeBtn" Style="{StaticResource TintedBtn}" Content="按区间导出"
+                            Margin="0,0,10,10" Click="ExportRange_Click"/>
                     <Button x:Name="ExportKeysBtn" Style="{StaticResource GhostBtn}" Content="导出按键明细"
                             Margin="0,0,10,10" Click="ExportKeys_Click"/>
                     <Button x:Name="BackupBtn" Style="{StaticResource TintedBtn}" Content="备份为 ZIP"
@@ -786,7 +796,29 @@
 
           </StackPanel>
         </ScrollViewer>
-      </Grid>
+
+        <!-- 底部悬浮标签栏：概览 / 趋势 / 统计 / 设置 -->
+        <Grid Grid.Row="2" Margin="22,0,22,12">
+          <TextBlock x:Name="VersionText" Text="v2.0.0" FontSize="10.5"
+                     Foreground="#B0B0B7" VerticalAlignment="Center" HorizontalAlignment="Left"
+                     Margin="6,0,0,0"/>
+          <Border HorizontalAlignment="Center" Background="#F2F2F7"
+                  BorderBrush="#E8E8ED" BorderThickness="1" CornerRadius="22" Padding="4">
+            <Border.Effect>
+              <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.10" Color="#1B2A4A"/>
+            </Border.Effect>
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="NavOverview" Style="{StaticResource TabBarItem}" IsChecked="True"
+                           Content="概览" Checked="Nav_Checked" Tag="概览"/>
+              <RadioButton x:Name="NavTrend" Style="{StaticResource TabBarItem}"
+                           Content="趋势" Checked="Nav_Checked" Tag="趋势"/>
+              <RadioButton x:Name="NavStats" Style="{StaticResource TabBarItem}"
+                           Content="统计" Checked="Nav_Checked" Tag="统计"/>
+              <RadioButton x:Name="NavSettings" Style="{StaticResource TabBarItem}"
+                           Content="设置" Checked="Nav_Checked" Tag="设置"/>
+            </StackPanel>
+          </Border>
+        </Grid>
     </Grid>
   </Border>
 </Window>

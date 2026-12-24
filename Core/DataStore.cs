@@ -153,6 +153,40 @@ public sealed class DataStore
         return list;
     }
 
+    /// <summary>
+    /// 枚举所有存在数据的自然日（stats 主文件与 archive 归档片段的日期并集），升序。
+    /// </summary>
+    public List<string> GetKnownDates()
+    {
+        var dates = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            if (Directory.Exists(StatsDir))
+            {
+                foreach (var f in Directory.GetFiles(StatsDir, "*.json"))
+                {
+                    var name = Path.GetFileNameWithoutExtension(f);
+                    if (LooksLikeDate(name)) dates.Add(name);
+                }
+            }
+            if (Directory.Exists(ArchiveDir))
+            {
+                foreach (var f in Directory.GetFiles(ArchiveDir, "*.json"))
+                {
+                    var name = Path.GetFileNameWithoutExtension(f);
+                    var prefix = name.Split('_')[0];
+                    if (LooksLikeDate(prefix)) dates.Add(prefix);
+                }
+            }
+        }
+        catch { }
+        return dates.OrderBy(d => d).ToList();
+    }
+
+    private static bool LooksLikeDate(string s) =>
+        s.Length == 10 && s[4] == '-' && s[7] == '-' &&
+        DateOnly.TryParseExact(s, "yyyy-MM-dd", out _);
+
     /// <summary>清空全部统计数据，包括每日数据、周期归档与累计值（设置保留）。</summary>
     public void ResetStats()
     {
@@ -175,6 +209,109 @@ public sealed class DataStore
     }
 
     public string DayPath(string date) => Path.Combine(StatsDir, date + ".json");
+
+    /// <summary>
+    /// 读取某一天的全部“周期归档片段”（手动/自动重置前的快照），不含当日主文件。
+    /// 归档文件名形如 <c>yyyy-MM-dd_yyyy-MM-dd_HH-mm-ss-fff.json</c>。
+    /// </summary>
+    public List<DayStats> LoadArchiveParts(string date)
+    {
+        var parts = new List<DayStats>();
+        try
+        {
+            if (!Directory.Exists(ArchiveDir)) return parts;
+            foreach (var file in Directory.GetFiles(ArchiveDir, date + "_*.json").OrderBy(f => f))
+            {
+                try
+                {
+                    var json = File.ReadAllText(file, Encoding.UTF8);
+                    var d = JsonSerializer.Deserialize<DayStats>(json);
+                    if (d != null)
+                    {
+                        d.Date = date;
+                        EnsureArrays(d);
+                        parts.Add(d);
+                    }
+                }
+                catch { /* 单个归档损坏不影响其余片段 */ }
+            }
+        }
+        catch { }
+        return parts;
+    }
+
+    /// <summary>
+    /// 读取一个自然日的完整数据：当日主文件（最近一个统计周期）+ 此前各周期归档片段。
+    /// 周期重置会先把当前快照归档、再用空对象覆盖主文件，因此二者不重叠，可直接相加。
+    /// </summary>
+    public DayStats LoadDayAggregated(string date)
+    {
+        var main = LoadDay(date);
+        EnsureArrays(main);
+        foreach (var part in LoadArchiveParts(date))
+            MergeInto(main, part);
+        main.Date = date;
+        return main;
+    }
+
+    private static void EnsureArrays(DayStats d)
+    {
+        d.HourKeys ??= new long[24];
+        d.HourClicks ??= new long[24];
+        if (d.HourKeys.Length != 24) d.HourKeys = Resize(d.HourKeys, 24);
+        if (d.HourClicks.Length != 24) d.HourClicks = Resize(d.HourClicks, 24);
+        d.KeyCounts ??= new Dictionary<int, long>();
+        d.Shortcuts ??= new Dictionary<string, long>();
+        d.Apps ??= new Dictionary<string, AppCount>();
+    }
+
+    private static long[] Resize(long[] src, int n)
+    {
+        var dst = new long[n];
+        Array.Copy(src, dst, Math.Min(src.Length, n));
+        return dst;
+    }
+
+    /// <summary>把来源日的全部计数累加进目标日（数组按位、字典按键合并）。</summary>
+    public static void MergeInto(DayStats target, DayStats src)
+    {
+        target.KeyTotal += src.KeyTotal;
+        target.MouseTotal += src.MouseTotal;
+        target.LeftClicks += src.LeftClicks;
+        target.RightClicks += src.RightClicks;
+        target.MiddleClicks += src.MiddleClicks;
+        target.X1Clicks += src.X1Clicks;
+        target.X2Clicks += src.X2Clicks;
+        target.Wheel += src.Wheel;
+        target.MovePx += src.MovePx;
+        target.ActiveSec += src.ActiveSec;
+
+        EnsureArrays(target);
+        EnsureArrays(src);
+        for (int i = 0; i < 24; i++)
+        {
+            target.HourKeys[i] += src.HourKeys[i];
+            target.HourClicks[i] += src.HourClicks[i];
+        }
+
+        foreach (var kv in src.KeyCounts)
+            target.KeyCounts[kv.Key] = target.KeyCounts.GetValueOrDefault(kv.Key) + kv.Value;
+
+        foreach (var kv in src.Shortcuts)
+            target.Shortcuts[kv.Key] = target.Shortcuts.GetValueOrDefault(kv.Key) + kv.Value;
+
+        foreach (var kv in src.Apps)
+        {
+            if (!target.Apps.TryGetValue(kv.Key, out var app))
+            {
+                app = new AppCount();
+                target.Apps[kv.Key] = app;
+            }
+            app.Key += kv.Value.Key;
+            app.Click += kv.Value.Click;
+            app.ActiveSec += kv.Value.ActiveSec;
+        }
+    }
 
     /// <summary>在统计锁内把对象序列化为字符串，保证落盘快照一致。</summary>
     public string Serialize<T>(T value) => JsonSerializer.Serialize(value, JsonOptions);
