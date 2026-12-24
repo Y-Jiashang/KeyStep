@@ -68,7 +68,7 @@
 > 点击 **更多信息 → 仍要运行** 即可。
 
 - 适用系统：**Windows 10 / 11 x64**。
-- 自包含安装包已内置 .NET 运行时，无需额外安装环境。
+- 当前安装包依赖 **.NET 8 Desktop Runtime (x64)**；若启动时提示缺少运行时，请到 [.NET 下载页](https://dotnet.microsoft.com/download/dotnet/8.0) 安装 **.NET Desktop Runtime 8** 后再运行。需要免运行时的自包含包可参考下文自行构建。
 
 ---
 
