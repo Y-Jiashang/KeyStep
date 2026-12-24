@@ -1,5 +1,5 @@
 ﻿#define MyAppName "KeyStep 键步"
-#define MyAppVersion "1.5.0"
+#define MyAppVersion "1.6.0"
 #define MyAppPublisher "@Autumn"
 #define MyAppExeName "KeyStep.exe"
 #define MyAppId "{{A7C3E9B2-4D6F-4A21-9C8E-7B5D2F6A1E04}"
@@ -15,7 +15,7 @@ DefaultDirName={autopf}\KeyStep
 DefaultGroupName=KeyStep 键步
 DisableProgramGroupPage=yes
 OutputDir=C:\Users\Administrator\Desktop\榴莲少爷\program
-OutputBaseFilename=KeyStep键步安装包-v1.5.0
+OutputBaseFilename=KeyStep键步安装包-v1.6.0
 SetupIconFile=Assets\app.ico
 UninstallDisplayIcon={app}\Assets\app.ico
 Compression=lzma2

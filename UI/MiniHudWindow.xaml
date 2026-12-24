@@ -37,6 +37,7 @@
         <SolidColorBrush x:Key="DownTextBrush" Color="#BFE6FF"/>
         <SolidColorBrush x:Key="UpArrowBrush" Color="#30D158"/>
         <SolidColorBrush x:Key="UpTextBrush" Color="#C4EFD0"/>
+        <SolidColorBrush x:Key="AccentBrush" Color="#5AC8FA"/>
     </Window.Resources>
 
     <Border x:Name="Glass" CornerRadius="14" Padding="10,8"
@@ -101,18 +102,20 @@
             </StackPanel>
          </StackPanel>
 
-            <!-- 贴边收起后露出的小把手 -->
-            <Border x:Name="CollapsedBar" Visibility="Collapsed" Width="10" Height="42"
-                    HorizontalAlignment="Center" VerticalAlignment="Center">
-                <Path Width="7" Height="13" Stretch="Uniform"
-                      Stroke="{DynamicResource SubTextBrush}" StrokeThickness="1.7"
+            <!-- 贴边收起后的胶囊把手：贴边侧圆角由代码置 0，形成从屏幕边缘伸出的舌片 -->
+            <Grid x:Name="CollapsedBar" Visibility="Collapsed" Width="20" Height="44"
+                  HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path x:Name="PeekChevron" Width="9" Height="15" Stretch="Uniform"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      RenderTransformOrigin="0.5,0.5"
+                      Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.9"
                       StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                      Data="M6,1 L1.5,6.5 L6,12">
+                      Data="M6.5,1.5 L2,7.5 L6.5,13.5">
                     <Path.RenderTransform>
-                        <ScaleTransform x:Name="ChevronFlip" ScaleX="1"/>
+                        <RotateTransform x:Name="PeekChevronRotate" Angle="0"/>
                     </Path.RenderTransform>
                 </Path>
-            </Border>
+            </Grid>
         </Grid>
     </Border>
 </Window>

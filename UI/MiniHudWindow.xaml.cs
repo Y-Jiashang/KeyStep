@@ -19,12 +19,23 @@ public partial class MiniHudWindow : Window
     private readonly DispatcherTimer _hideTimer;
 
     private const double ExpandedWidth = 112;
-    private const double PeekWidth = 20;
     private static readonly Thickness ExpandedPadding = new(10, 8, 10, 8);
-    private static readonly Thickness PeekPadding = new(3, 6, 3, 6);
+    private static readonly Thickness PeekPadding = new(0);
 
-    private bool _docked;
-    private string? _dockSide; // "left" / "right" / null
+    // 收起后舌片尺寸（含 1px 边框）：左右贴边为竖胶囊，上下贴边为横胶囊。
+    private const double PeekVerticalW = 22;
+    private const double PeekVerticalH = 46;
+    private const double PeekHorizontalW = 52;
+    private const double PeekHorizontalH = 22;
+
+    private const double EdgeGap = 2;
+    private const double SnapThreshold = 88;
+    private const double DockThreshold = 12;
+
+    private enum DockEdge { None, Left, Right, Top, Bottom }
+
+    private DockEdge _edge = DockEdge.None;
+    private bool _docked => _edge != DockEdge.None;
     private bool _mouseOver;
     private bool _collapsed;
     private bool _animating;
@@ -96,6 +107,7 @@ public partial class MiniHudWindow : Window
         SetBrush("DownTextBrush", light ? "#0A84FF" : "#BFE6FF");
         SetBrush("UpArrowBrush", light ? "#1F9D44" : "#30D158");
         SetBrush("UpTextBrush", light ? "#1F9D44" : "#C4EFD0");
+        SetBrush("AccentBrush", light ? "#0A84FF" : "#5AC8FA");
 
         HudShadow.Opacity = light ? 0.16 : 0.38;
         HudShadow.Color = Colors.Black;
@@ -140,8 +152,9 @@ public partial class MiniHudWindow : Window
         else
         {
             var work = CurrentWorkArea();
-            Left = work.Right - Width - 20;
-            Top = work.Bottom - Height - 120;
+            double h = ActualHeight > 0 ? ActualHeight : 140;
+            Left = work.Right - ExpandedWidth - 20;
+            Top = work.Bottom - h - 120;
         }
     }
 
@@ -209,14 +222,34 @@ public partial class MiniHudWindow : Window
     private void Window_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (_engine.Settings.WindowLocked) return;
-        // 展开/收起动画进行中不进入拖动，避免位置动画与 DragMove 抢占 Left。
-        if (_animating) return;
+
+        // 收起的小舌片：第一次按下/悬停先展开，不直接拖（小尺寸下拖动会让贴边判定失真）。
+        if (_collapsed)
+        {
+            ExpandFromEdge();
+            return;
+        }
+
+        // 拖动前清掉可能残留的尺寸动画锁定，保证按完整展开尺寸吸附。
+        PrepareExpandedForDrag();
         try
         {
             DragMove();
             SnapToEdge();
         }
         catch { }
+    }
+
+    private void PrepareExpandedForDrag()
+    {
+        CancelBoundsAnimations();
+        SizeToContent = SizeToContent.Height;
+        Width = ExpandedWidth;
+        MainPanel.Visibility = Visibility.Visible;
+        MainPanel.Opacity = 1;
+        CollapsedBar.Visibility = Visibility.Collapsed;
+        Glass.Padding = ExpandedPadding;
+        ApplyDockChrome();
     }
 
     private void Window_MouseDoubleClick(object sender, MouseButtonEventArgs e)
@@ -246,122 +279,288 @@ public partial class MiniHudWindow : Window
         }
     }
 
-    /// <summary>拖动结束后，若靠近左右边缘则吸附。</summary>
+    /// <summary>拖动结束后，取距离最近且在阈值内的一条边吸附（上下左右均可）。</summary>
     private void SnapToEdge()
     {
         var work = CurrentWorkArea();
-        const double threshold = 96;
+        double w = ActualWidth > 0 ? ActualWidth : ExpandedWidth;
+        double h = ActualHeight > 0 ? ActualHeight : 120;
 
-        if (Left - work.Left <= threshold)
+        double dl = Math.Abs(Left - work.Left);
+        double dr = Math.Abs(work.Right - (Left + w));
+        double dt = Math.Abs(Top - work.Top);
+        double db = Math.Abs(work.Bottom - (Top + h));
+
+        var edge = DockEdge.None;
+        double best = SnapThreshold;
+        if (dl < best) { best = dl; edge = DockEdge.Left; }
+        if (dr < best) { best = dr; edge = DockEdge.Right; }
+        if (dt < best) { best = dt; edge = DockEdge.Top; }
+        if (db < best) { best = db; edge = DockEdge.Bottom; }
+
+        _edge = edge;
+
+        if (edge == DockEdge.None)
         {
-            _dockSide = "left";
-            Left = work.Left + 2;
-            _docked = true;
-        }
-        else if (work.Right - (Left + Width) <= threshold)
-        {
-            _dockSide = "right";
-            Left = work.Right - ExpandedWidth - 2;
-            _docked = true;
-        }
-        else
-        {
-            _docked = false;
-            _dockSide = null;
+            // 不吸附时也把窗口夹回工作区，避免拖到屏幕外丢失。
+            Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - w));
+            Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - h));
+            ApplyDockChrome();
+            SavePosition();
+            return;
         }
 
-        Top = Math.Clamp(Top, work.Top, work.Bottom - ActualHeight);
+        PlaceExpanded(work, w, h);
+        ApplyDockChrome();
         SavePosition();
         ScheduleCollapse();
     }
 
-    private void UpdateDockState()
+    /// <summary>按停靠边把展开态窗口放到贴边位置，并把另一轴夹在工作区内。</summary>
+    private void PlaceExpanded(Rect work, double w, double h)
     {
-        var work = CurrentWorkArea();
-        if (Left <= work.Left + 6)
+        switch (_edge)
         {
-            _docked = true;
-            _dockSide = "left";
-        }
-        else if (Left + Width >= work.Right - 6)
-        {
-            _docked = true;
-            _dockSide = "right";
-        }
-        else
-        {
-            _docked = false;
-            _dockSide = null;
+            case DockEdge.Left:
+                Left = work.Left + EdgeGap;
+                Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - h));
+                break;
+            case DockEdge.Right:
+                Left = work.Right - w - EdgeGap;
+                Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - h));
+                break;
+            case DockEdge.Top:
+                Top = work.Top + EdgeGap;
+                Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - w));
+                break;
+            case DockEdge.Bottom:
+                Top = work.Bottom - h - EdgeGap;
+                Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - w));
+                break;
         }
     }
 
-    /// <summary>贴边且鼠标离开后，把悬浮窗缩成边缘小条。</summary>
+    /// <summary>启动恢复位置时，按小阈值判断当前是否贴在某条边上。</summary>
+    private void UpdateDockState()
+    {
+        var work = CurrentWorkArea();
+        double w = ActualWidth > 0 ? ActualWidth : ExpandedWidth;
+        double h = ActualHeight > 0 ? ActualHeight : 120;
+
+        double dl = Math.Abs(Left - work.Left);
+        double dr = Math.Abs(work.Right - (Left + w));
+        double dt = Math.Abs(Top - work.Top);
+        double db = Math.Abs(work.Bottom - (Top + h));
+
+        var edge = DockEdge.None;
+        double best = DockThreshold;
+        if (dl <= best) { best = dl; edge = DockEdge.Left; }
+        if (dr <= best) { best = dr; edge = DockEdge.Right; }
+        if (dt <= best) { best = dt; edge = DockEdge.Top; }
+        if (db <= best) { best = db; edge = DockEdge.Bottom; }
+
+        _edge = edge;
+        ApplyDockChrome();
+    }
+
+    /// <summary>根据停靠边设置玻璃圆角（贴边侧直角）、把手方向与横竖形态。</summary>
+    private void ApplyDockChrome()
+    {
+        double r = _collapsed ? 13 : 14;
+        Glass.CornerRadius = _edge switch
+        {
+            DockEdge.Left => new CornerRadius(0, r, r, 0),
+            DockEdge.Right => new CornerRadius(r, 0, 0, r),
+            DockEdge.Top => new CornerRadius(0, 0, r, r),
+            DockEdge.Bottom => new CornerRadius(r, r, 0, 0),
+            _ => new CornerRadius(r)
+        };
+
+        // chevron 默认尖朝左；按边旋转到“向外拉出”的方向。
+        PeekChevronRotate.Angle = _edge switch
+        {
+            DockEdge.Left => 180,
+            DockEdge.Right => 0,
+            DockEdge.Top => -90,
+            DockEdge.Bottom => 90,
+            _ => 0
+        };
+
+        bool horizontal = _edge is DockEdge.Top or DockEdge.Bottom;
+        CollapsedBar.Width = horizontal ? PeekHorizontalW - 2 : PeekVerticalW - 2;
+        CollapsedBar.Height = horizontal ? PeekHorizontalH - 2 : PeekVerticalH - 2;
+    }
+
+    /// <summary>贴边且鼠标离开后，把悬浮窗沿停靠边收成小胶囊。</summary>
     private void CollapseToEdge()
     {
-        if (_collapsed || !_docked || _dockSide == null) return;
+        if (_collapsed || _edge == DockEdge.None) return;
 
+        CancelBoundsAnimations();
         _collapsed = true;
         _animating = true;
         _hideTimer.Stop();
 
         var work = CurrentWorkArea();
-        double targetLeft = _dockSide == "left"
-            ? work.Left + 2
-            : work.Right - PeekWidth - 2;
+        bool horizontal = _edge is DockEdge.Top or DockEdge.Bottom;
+        double toW = horizontal ? PeekHorizontalW : PeekVerticalW;
+        double toH = horizontal ? PeekHorizontalH : PeekVerticalH;
 
+        double toL = Left, toT = Top;
+        switch (_edge)
+        {
+            case DockEdge.Left:
+                toL = work.Left;
+                toT = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - toH));
+                break;
+            case DockEdge.Right:
+                toL = work.Right - toW;
+                toT = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - toH));
+                break;
+            case DockEdge.Top:
+                toT = work.Top;
+                toL = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - toW));
+                break;
+            case DockEdge.Bottom:
+                toT = work.Bottom - toH;
+                toL = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - toW));
+                break;
+        }
+
+        // 固定窗口尺寸，避免 SizeToContent 在尺寸补间中抢高度。
+        SizeToContent = SizeToContent.Manual;
+        Width = ActualWidth;
+        Height = ActualHeight;
         Glass.Padding = PeekPadding;
-        ChevronFlip.ScaleX = _dockSide == "left" ? -1 : 1;
+        ApplyDockChrome();
 
+        CollapsedBar.Opacity = 0;
         CollapsedBar.Visibility = Visibility.Visible;
         CollapsedBar.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)));
 
-        var contentFade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(90));
-        contentFade.Completed += (_, _) => MainPanel.Visibility = Visibility.Collapsed;
-        MainPanel.BeginAnimation(OpacityProperty, contentFade);
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(90));
+        fade.Completed += (_, _) =>
+        {
+            // 若淡出途中已被悬停展开打断，不能再把内容折叠。
+            if (_collapsed) MainPanel.Visibility = Visibility.Collapsed;
+        };
+        MainPanel.BeginAnimation(OpacityProperty, fade);
 
-        AnimateWindow(PeekWidth, targetLeft, 180);
+        AnimateBounds(toW, toH, toL, toT, 180, () =>
+        {
+            // 收起态不持久化位置，设置里保留的是展开停靠位置。
+        });
     }
 
-    /// <summary>鼠标悬停小条时滑回完整悬浮窗。</summary>
+    /// <summary>鼠标悬停小胶囊时滑回完整悬浮窗。</summary>
     private void ExpandFromEdge()
     {
         if (!_collapsed) return;
 
+        CancelBoundsAnimations();
         _collapsed = false;
         _animating = true;
         _hideTimer.Stop();
+        SizeToContent = SizeToContent.Manual;
 
         var work = CurrentWorkArea();
-        double targetLeft = _dockSide == "left"
-            ? work.Left + 2
-            : work.Right - ExpandedWidth - 2;
 
         Glass.Padding = ExpandedPadding;
         CollapsedBar.Visibility = Visibility.Collapsed;
         CollapsedBar.BeginAnimation(OpacityProperty, null);
 
+        // 先在不改变窗口尺寸的前提下测量展开内容高度，作为补间目标。
+        MainPanel.Opacity = 0;
         MainPanel.Visibility = Visibility.Visible;
-        MainPanel.BeginAnimation(OpacityProperty,
-            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        MainPanel.Measure(new Size(
+            ExpandedWidth - ExpandedPadding.Left - ExpandedPadding.Right - 2,
+            double.PositiveInfinity));
+        double toH = MainPanel.DesiredSize.Height +
+                     ExpandedPadding.Top + ExpandedPadding.Bottom + 2;
+        if (toH < PeekVerticalH) toH = PeekVerticalH;
 
-        AnimateWindow(ExpandedWidth, targetLeft, 200);
+        double toW = ExpandedWidth;
+        double toL = Left, toT = Top;
+        switch (_edge)
+        {
+            case DockEdge.Left:
+                toL = work.Left + EdgeGap;
+                toT = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - toH));
+                break;
+            case DockEdge.Right:
+                toL = work.Right - toW - EdgeGap;
+                toT = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - toH));
+                break;
+            case DockEdge.Top:
+                toT = work.Top + EdgeGap;
+                toL = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - toW));
+                break;
+            case DockEdge.Bottom:
+                toT = work.Bottom - toH - EdgeGap;
+                toL = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - toW));
+                break;
+        }
+
+        ApplyDockChrome();
+        MainPanel.BeginAnimation(OpacityProperty,
+            new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170)));
+
+        AnimateBounds(toW, toH, toL, toT, 200, () =>
+        {
+            // 动画结束恢复高度自适应，并把最终值固化为本地值，避免 HoldEnd 锁住后续内容变化。
+            SizeToContent = SizeToContent.Height;
+            Width = ExpandedWidth;
+            Height = double.NaN;
+            Left = toL;
+            Top = toT;
+            SavePosition();
+        });
     }
 
-    private void AnimateWindow(double toWidth, double toLeft, int ms)
+    /// <summary>同时补间窗口宽高与位置；结束后清除动画并写入终值，避免动画锁定属性。</summary>
+    private void AnimateBounds(double toW, double toH, double toL, double toT, int ms, Action? done)
     {
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var widthAnim = new DoubleAnimation(toWidth, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease };
-        var leftAnim = new DoubleAnimation(toLeft, TimeSpan.FromMilliseconds(ms)) { EasingFunction = ease };
+        var dur = TimeSpan.FromMilliseconds(ms);
 
-        widthAnim.Completed += (_, _) =>
+        var wAnim = new DoubleAnimation(toW, dur) { EasingFunction = ease };
+        var hAnim = new DoubleAnimation(toH, dur) { EasingFunction = ease };
+        var lAnim = new DoubleAnimation(toL, dur) { EasingFunction = ease };
+        var tAnim = new DoubleAnimation(toT, dur) { EasingFunction = ease };
+
+        wAnim.Completed += (_, _) =>
         {
+            BeginAnimation(WidthProperty, null);
+            BeginAnimation(HeightProperty, null);
+            BeginAnimation(LeftProperty, null);
+            BeginAnimation(TopProperty, null);
+
+            Width = toW;
+            Height = toH;
+            Left = toL;
+            Top = toT;
+
             _animating = false;
-            if (!_collapsed) SavePosition();
+            done?.Invoke();
         };
 
-        BeginAnimation(WidthProperty, widthAnim);
-        BeginAnimation(LeftProperty, leftAnim);
+        BeginAnimation(WidthProperty, wAnim);
+        BeginAnimation(HeightProperty, hAnim);
+        BeginAnimation(LeftProperty, lAnim);
+        BeginAnimation(TopProperty, tAnim);
+    }
+
+    /// <summary>立即终止尺寸/位置/淡入淡出动画（用于打断收起/展开反转或开始拖动）。</summary>
+    private void CancelBoundsAnimations()
+    {
+        BeginAnimation(WidthProperty, null);
+        BeginAnimation(HeightProperty, null);
+        BeginAnimation(LeftProperty, null);
+        BeginAnimation(TopProperty, null);
+        MainPanel.BeginAnimation(OpacityProperty, null);
+        CollapsedBar.BeginAnimation(OpacityProperty, null);
+        _animating = false;
     }
 
     private void SavePosition()
