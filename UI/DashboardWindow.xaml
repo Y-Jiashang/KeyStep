@@ -1,4 +1,4 @@
-<Window x:Class="KeyStep.UI.DashboardWindow"
+﻿<Window x:Class="KeyStep.UI.DashboardWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="KeyStep" Width="980" Height="660" MinWidth="900" MinHeight="600"
@@ -8,408 +8,17 @@
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
 
   <Window.Resources>
-
-    <!-- macOS 源列表导航项 -->
-    <Style x:Key="NavItem" TargetType="RadioButton">
-      <Setter Property="Height" Value="32"/>
-      <Setter Property="Margin" Value="12,1"/>
-      <Setter Property="Padding" Value="12,0"/>
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="Foreground" Value="#3A3A3C"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="HorizontalContentAlignment" Value="Left"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="bd" CornerRadius="8" Background="Transparent"
-                    Padding="{TemplateBinding Padding}">
-              <ContentPresenter VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#0000000D"/>
-              </Trigger>
-              <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#0A84FF"/>
-                <Setter Property="Foreground" Value="White"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- iOS 风开关 -->
-    <Style x:Key="Switch" TargetType="CheckBox">
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="CheckBox">
-            <Grid Width="44" Height="26">
-              <Border x:Name="track" CornerRadius="13" Background="#E4E4E9"/>
-              <Border x:Name="thumb" Width="22" Height="22" CornerRadius="11"
-                      Background="White" HorizontalAlignment="Left" Margin="2,0">
-                <Border.Effect>
-                  <DropShadowEffect BlurRadius="5" ShadowDepth="1" Opacity="0.28" Color="#000000"/>
-                </Border.Effect>
-              </Border>
-            </Grid>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="track" Property="Background" Value="#34C759"/>
-                <Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right"/>
-                <Setter TargetName="thumb" Property="Margin" Value="0,0,2,0"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- 分段控件按钮 -->
-    <Style x:Key="SegItem" TargetType="RadioButton">
-      <Setter Property="Height" Value="26"/>
-      <Setter Property="MinWidth" Value="58"/>
-      <Setter Property="Padding" Value="12,0"/>
-      <Setter Property="FontSize" Value="12"/>
-      <Setter Property="Foreground" Value="#6E6E73"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="bd" CornerRadius="7" Background="Transparent">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="White"/>
-                <Setter TargetName="bd" Property="Effect">
-                  <Setter.Value>
-                    <DropShadowEffect BlurRadius="4" ShadowDepth="1" Opacity="0.16" Color="#000000"/>
-                  </Setter.Value>
-                </Setter>
-                <Setter Property="Foreground" Value="#1D1D1F"/>
-                <Setter Property="FontWeight" Value="SemiBold"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!--
-      苹果风胶囊按钮：高 34、圆角=高/2、左右内边距 20、13pt Medium。
-      层级：Primary 实心强调（每屏最多一个主操作）；Gray 中性次操作；
-      Tinted 淡蓝强调次操作；Danger 淡红破坏性操作。均带悬停/按下/禁用态。
-    -->
-    <Style x:Key="PrimaryBtn" TargetType="Button">
-      <Setter Property="Height" Value="34"/>
-      <Setter Property="MinWidth" Value="72"/>
-      <Setter Property="Padding" Value="20,0"/>
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="FontWeight" Value="Medium"/>
-      <Setter Property="Foreground" Value="White"/>
-      <Setter Property="Background" Value="#0A84FF"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" CornerRadius="17" Background="{TemplateBinding Background}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Margin="{TemplateBinding Padding}"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#2B93FF"/>
-              </Trigger>
-              <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#0066D6"/>
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- 中性灰胶囊（Gray） -->
-    <Style x:Key="GhostBtn" TargetType="Button">
-      <Setter Property="Height" Value="34"/>
-      <Setter Property="MinWidth" Value="72"/>
-      <Setter Property="Padding" Value="18,0"/>
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="FontWeight" Value="Medium"/>
-      <Setter Property="Foreground" Value="#1D1D1F"/>
-      <Setter Property="Background" Value="#EFEFF3"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" CornerRadius="17" Background="{TemplateBinding Background}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Margin="{TemplateBinding Padding}"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#E7E7EC"/>
-              </Trigger>
-              <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#DCDCE1"/>
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- 淡蓝强调胶囊（Tinted） -->
-    <Style x:Key="TintedBtn" TargetType="Button" BasedOn="{StaticResource GhostBtn}">
-      <Setter Property="Foreground" Value="#0A84FF"/>
-      <Setter Property="Background" Value="#E9F2FF"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" CornerRadius="17" Background="{TemplateBinding Background}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Margin="{TemplateBinding Padding}"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#DCEAFF"/>
-              </Trigger>
-              <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#C9DEFF"/>
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- 破坏性操作胶囊（Destructive Tinted） -->
-    <Style x:Key="DangerBtn" TargetType="Button" BasedOn="{StaticResource GhostBtn}">
-      <Setter Property="Foreground" Value="#FF3B30"/>
-      <Setter Property="Background" Value="#FFECEA"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" CornerRadius="17" Background="{TemplateBinding Background}">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Margin="{TemplateBinding Padding}"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#FFE1DE"/>
-              </Trigger>
-              <Trigger Property="IsPressed" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#FFD5D1"/>
-              </Trigger>
-              <Trigger Property="IsEnabled" Value="False">
-                <Setter TargetName="bd" Property="Opacity" Value="0.4"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- iOS 风滑块 -->
-    <Style x:Key="IOSSlider" TargetType="Slider">
-      <Setter Property="Height" Value="24"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Slider">
-            <Grid VerticalAlignment="Center">
-              <Border Height="4" CornerRadius="2" Background="#E4E4E9"/>
-              <Track x:Name="PART_Track">
-                <Track.DecreaseRepeatButton>
-                  <RepeatButton Command="Slider.DecreaseLarge">
-                    <RepeatButton.Template>
-                      <ControlTemplate TargetType="RepeatButton">
-                        <Border Height="4" CornerRadius="2" Background="#0A84FF"/>
-                      </ControlTemplate>
-                    </RepeatButton.Template>
-                  </RepeatButton>
-                </Track.DecreaseRepeatButton>
-                <Track.IncreaseRepeatButton>
-                  <RepeatButton Command="Slider.IncreaseLarge">
-                    <RepeatButton.Template>
-                      <ControlTemplate TargetType="RepeatButton">
-                        <Border Background="Transparent"/>
-                      </ControlTemplate>
-                    </RepeatButton.Template>
-                  </RepeatButton>
-                </Track.IncreaseRepeatButton>
-                <Track.Thumb>
-                  <Thumb>
-                    <Thumb.Template>
-                      <ControlTemplate TargetType="Thumb">
-                        <Grid Width="20" Height="20">
-                          <Ellipse Fill="White">
-                            <Ellipse.Effect>
-                              <DropShadowEffect BlurRadius="5" ShadowDepth="1" Opacity="0.3" Color="#000000"/>
-                            </Ellipse.Effect>
-                          </Ellipse>
-                        </Grid>
-                      </ControlTemplate>
-                    </Thumb.Template>
-                  </Thumb>
-                </Track.Thumb>
-              </Track>
-            </Grid>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- iOS 风单选圆点 -->
-    <Style x:Key="DotRadio" TargetType="RadioButton">
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="Foreground" Value="#1D1D1F"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="RadioButton">
-            <StackPanel Orientation="Horizontal" Background="Transparent">
-              <Grid Width="18" Height="18" VerticalAlignment="Center">
-                <Ellipse x:Name="outer" Stroke="#D1D1D6" StrokeThickness="1.5" Fill="White"/>
-                <Ellipse x:Name="inner" Width="8" Height="8" Fill="#0A84FF" Visibility="Collapsed"/>
-              </Grid>
-              <ContentPresenter Margin="9,0,0,0" VerticalAlignment="Center"/>
-            </StackPanel>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="outer" Property="Stroke" Value="#0A84FF"/>
-                <Setter TargetName="inner" Property="Visibility" Value="Visible"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- Windows 风标题栏按钮（苹果化悬停） -->
-    <Style x:Key="WinBtn" TargetType="Button">
-      <Setter Property="Width" Value="46"/>
-      <Setter Property="Height" Value="34"/>
-      <Setter Property="Cursor" Value="Hand"/>
-      <Setter Property="Foreground" Value="#55555A"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="Transparent" CornerRadius="8" Margin="2,0">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#16000000"/>
-                <Setter Property="Foreground" Value="#1D1D1F"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <Style x:Key="CloseWinBtn" TargetType="Button" BasedOn="{StaticResource WinBtn}">
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="Button">
-            <Border x:Name="bd" Background="Transparent" CornerRadius="8" Margin="2,0">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="bd" Property="Background" Value="#FF3B30"/>
-                <Setter Property="Foreground" Value="White"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- 苹果风输入框 -->
-    <Style x:Key="AppleInput" TargetType="TextBox">
-      <Setter Property="Height" Value="32"/>
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="Foreground" Value="#1D1D1F"/>
-      <Setter Property="Background" Value="#F5F5F7"/>
-      <Setter Property="VerticalContentAlignment" Value="Center"/>
-      <Setter Property="Padding" Value="10,0"/>
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="TextBox">
-            <Border x:Name="bd" CornerRadius="8" Background="{TemplateBinding Background}"
-                    BorderBrush="#E6E6EB" BorderThickness="1">
-              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                            VerticalAlignment="Center"/>
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="bd" Property="BorderBrush" Value="#0A84FF"/>
-                <Setter TargetName="bd" Property="Background" Value="White"/>
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <!-- 胶囊标签 -->
-    <Style x:Key="Pill" TargetType="Border">
-      <Setter Property="CornerRadius" Value="8"/>
-      <Setter Property="Background" Value="#F2F4F8"/>
-      <Setter Property="Padding" Value="9,4"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-
-    <Style x:Key="Card" TargetType="Border">
-      <Setter Property="Background" Value="White"/>
-      <Setter Property="CornerRadius" Value="14"/>
-      <Setter Property="BorderBrush" Value="#ECECF0"/>
-      <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Padding" Value="20"/>
-      <Setter Property="Margin" Value="0,0,0,16"/>
-      <Setter Property="Effect">
-        <Setter.Value>
-          <DropShadowEffect BlurRadius="18" ShadowDepth="2" Opacity="0.05" Color="#000000"/>
-        </Setter.Value>
-      </Setter>
-    </Style>
-
-    <Style x:Key="CardTitle" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="14"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Foreground" Value="#1D1D1F"/>
-      <Setter Property="Margin" Value="0,0,0,14"/>
-    </Style>
-
-    <Style x:Key="RowLabel" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="Foreground" Value="#1D1D1F"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
-    </Style>
-    <Style x:Key="RowHint" TargetType="TextBlock">
-      <Setter Property="FontSize" Value="11"/>
-      <Setter Property="Foreground" Value="#8E8E93"/>
-      <Setter Property="Margin" Value="0,2,0,0"/>
-      <Setter Property="TextWrapping" Value="Wrap"/>
-    </Style>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="LiquidGlass.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
   </Window.Resources>
 
-  <Border CornerRadius="14" Background="#F5F5F7" BorderBrush="#DCDCE1" BorderThickness="1">
+  <Border CornerRadius="18" Background="{StaticResource WindowBgBrush}"
+          BorderBrush="{StaticResource WindowRimBrush}" BorderThickness="1">
     <Border.Effect>
-      <DropShadowEffect BlurRadius="40" ShadowDepth="8" Opacity="0.22" Color="#000000"/>
+      <DropShadowEffect BlurRadius="46" ShadowDepth="10" Opacity="0.26" Color="#1B2A4A"/>
     </Border.Effect>
 
     <Grid>
@@ -417,6 +26,32 @@
         <RowDefinition Height="46"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
+
+      <!-- 极光光斑：为玻璃提供可折射的色彩底，仅由背景画刷绘制、不拦截鼠标 -->
+      <Border Grid.RowSpan="2" CornerRadius="18" IsHitTestVisible="False">
+        <Border.Background>
+          <RadialGradientBrush Center="0.86,0.02" GradientOrigin="0.86,0.02" RadiusX="0.85" RadiusY="0.7">
+            <GradientStop Color="#2E0A84FF" Offset="0"/>
+            <GradientStop Color="#000A84FF" Offset="1"/>
+          </RadialGradientBrush>
+        </Border.Background>
+      </Border>
+      <Border Grid.RowSpan="2" CornerRadius="18" IsHitTestVisible="False">
+        <Border.Background>
+          <RadialGradientBrush Center="0.02,0.98" GradientOrigin="0.02,0.98" RadiusX="0.8" RadiusY="0.75">
+            <GradientStop Color="#24BF5AF2" Offset="0"/>
+            <GradientStop Color="#00BF5AF2" Offset="1"/>
+          </RadialGradientBrush>
+        </Border.Background>
+      </Border>
+      <Border Grid.RowSpan="2" CornerRadius="18" IsHitTestVisible="False">
+        <Border.Background>
+          <RadialGradientBrush Center="0.55,1.05" GradientOrigin="0.55,1.05" RadiusX="0.7" RadiusY="0.6">
+            <GradientStop Color="#1A5AC8FA" Offset="0"/>
+            <GradientStop Color="#005AC8FA" Offset="1"/>
+          </RadialGradientBrush>
+        </Border.Background>
+      </Border>
 
       <!-- 标题栏：拖动区 + 右侧窗口按钮 -->
       <Grid Grid.Row="0" x:Name="TitleBar" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseDown">
@@ -451,7 +86,8 @@
         </Grid.ColumnDefinitions>
 
         <!-- 侧边栏 -->
-        <Border Grid.Column="0" BorderBrush="#E6E6EB" BorderThickness="0,0,1,0">
+        <Border Grid.Column="0" Background="{StaticResource SidebarGlassBrush}"
+                BorderBrush="{StaticResource SidebarLineBrush}" BorderThickness="0,0,1,0">
           <Grid>
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto"/>
@@ -479,7 +115,7 @@
                            Content="设置" Checked="Nav_Checked" Tag="设置"/>
             </StackPanel>
 
-            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.6.0" FontSize="10"
+            <TextBlock Grid.Row="2" x:Name="VersionText" Text="v1.7.0" FontSize="10"
                        Foreground="#B0B0B7" Margin="20,0,0,16"/>
           </Grid>
         </Border>
@@ -671,7 +307,7 @@
                <StackPanel>
                 <Grid Margin="0,0,0,10">
                   <TextBlock Style="{StaticResource CardTitle}" Text="每日输入趋势" Margin="0"/>
-                  <Border HorizontalAlignment="Right" Background="#EFEFF3" CornerRadius="8" Padding="2">
+                  <Border HorizontalAlignment="Right" Background="#170A84FF" CornerRadius="8" Padding="2">
                     <StackPanel Orientation="Horizontal">
                       <RadioButton x:Name="Btn7" Style="{StaticResource SegItem}" IsChecked="True" Content="近 7 天" Checked="Range_Changed"/>
                       <RadioButton x:Name="Btn30" Style="{StaticResource SegItem}" Content="近 30 天" Checked="Range_Changed"/>
@@ -729,7 +365,7 @@
                 <Grid Margin="0,0,0,12">
                   <TextBlock Style="{StaticResource CardTitle}" Text="各应用使用排行" Margin="0"/>
                   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Border x:Name="AppSortBar" Background="#EFEFF3" CornerRadius="8" Padding="2" Margin="0,0,10,0">
+                    <Border x:Name="AppSortBar" Background="#170A84FF" CornerRadius="8" Padding="2" Margin="0,0,10,0">
                       <StackPanel Orientation="Horizontal">
                         <RadioButton x:Name="AppSortTime" Style="{StaticResource SegItem}" Content="按时长"
                                      IsChecked="True" Checked="AppSort_Changed"/>
@@ -795,7 +431,7 @@
                       <TextBlock Style="{StaticResource RowLabel}" Text="悬浮窗外观"/>
                       <TextBlock Style="{StaticResource RowHint}" Text="深色或浅色玻璃质感，也可右键悬浮窗快速切换"/>
                     </StackPanel>
-                    <Border Grid.Column="1" Background="#EFEFF3" CornerRadius="8" Padding="2">
+                    <Border Grid.Column="1" Background="#170A84FF" CornerRadius="8" Padding="2">
                       <StackPanel Orientation="Horizontal">
                         <RadioButton x:Name="ThemeDark" Style="{StaticResource SegItem}" Content="深色" Checked="Theme_Changed"/>
                         <RadioButton x:Name="ThemeLight" Style="{StaticResource SegItem}" Content="浅色" Checked="Theme_Changed"/>
@@ -1021,7 +657,7 @@
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v1.6.0"/>
+                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v1.7.0"/>
                       <TextBlock x:Name="UpdateStatus" Style="{StaticResource RowHint}" Text="检查是否有新版本"/>
                     </StackPanel>
                     <Button x:Name="CheckUpdateBtn" Grid.Column="1" Style="{StaticResource PrimaryBtn}"
