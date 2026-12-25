@@ -78,6 +78,32 @@ public sealed class Settings
     /// <summary>免打扰结束时间（HH:mm）。</summary>
     public string ReminderQuietEnd { get; set; } = "08:00";
 
+    // ===== 健康提醒 v2.1 =====
+
+    /// <summary>提醒计时模式：natural=按真实时间（不操作也提醒，默认）；active=仅按实际操作时长。</summary>
+    public string ReminderTimeMode { get; set; } = "natural";
+
+    /// <summary>是否开启护眼（20-20-20）提醒。</summary>
+    public bool EyeReminderEnabled { get; set; } = true;
+
+    /// <summary>护眼提醒间隔（分钟），默认 20。</summary>
+    public int EyeReminderMinutes { get; set; } = 20;
+
+    /// <summary>每日喝水目标杯数（0 表示不显示目标）。</summary>
+    public int WaterGoalCups { get; set; } = 8;
+
+    /// <summary>是否使用置顶弹窗提醒；关闭时仅走托盘气泡。</summary>
+    public bool ReminderPopupEnabled { get; set; } = true;
+
+    /// <summary>提醒时播放系统提示音。</summary>
+    public bool ReminderSoundEnabled { get; set; } = false;
+
+    /// <summary>锁屏 / 系统睡眠期间暂停提醒计时，解锁恢复后继续，不堆积提醒。</summary>
+    public bool PauseReminderOnLock { get; set; } = true;
+
+    /// <summary>弹窗“延后”分钟数。</summary>
+    public int ReminderSnoozeMinutes { get; set; } = 5;
+
     /// <summary>每日按键目标（0 表示不启用目标环）。</summary>
     public long DailyGoal { get; set; } = 3000;
 

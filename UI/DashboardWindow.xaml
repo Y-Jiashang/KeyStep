@@ -554,7 +554,7 @@
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
-                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v2.0.1"/>
+                      <TextBlock x:Name="UpdateCurrentVersion" Style="{StaticResource RowLabel}" Text="当前版本 v2.1.0"/>
                       <TextBlock x:Name="UpdateStatus" Style="{StaticResource RowHint}" Text="检查是否有新版本"/>
                     </StackPanel>
                     <Button x:Name="CheckUpdateBtn" Grid.Column="1" Style="{StaticResource PrimaryBtn}"
@@ -691,14 +691,52 @@
               <TextBlock Text="健康提醒" FontSize="12" FontWeight="SemiBold" Foreground="#6E6E73" Margin="4,18,0,8"/>
               <Border Style="{StaticResource Card}" Padding="18,2">
                 <StackPanel>
+
+                  <!-- 计时方式 -->
                   <Grid MinHeight="60">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*"/>
                       <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
-                      <TextBlock Style="{StaticResource RowLabel}" Text="久坐休息提醒"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="按实际连续操作时长提醒，离开或暂停时不计时"/>
+                      <TextBlock Style="{StaticResource RowLabel}" Text="计时方式"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="真实时间：看视频、阅读等不操作时也会提醒；仅操作：只按实际键鼠时长计时"/>
+                    </StackPanel>
+                    <Border Grid.Column="1" Background="#170A84FF" CornerRadius="8" Padding="2" VerticalAlignment="Center">
+                      <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="ModeNatural" Style="{StaticResource SegItem}" IsChecked="True"
+                                     Content="真实时间" Checked="HealthMode_Changed" Tag="natural"/>
+                        <RadioButton x:Name="ModeActive" Style="{StaticResource SegItem}"
+                                     Content="仅操作" Checked="HealthMode_Changed" Tag="active"/>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 今日进度 + 喝一杯 -->
+                  <Grid MinHeight="60">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="今日健康"/>
+                      <TextBlock x:Name="HealthTodayText" Style="{StaticResource RowHint}" Text="喝水 0 杯 · 起身 0 次 · 护眼 0 次"/>
+                    </StackPanel>
+                    <Button x:Name="DrinkBtn" Grid.Column="1" Style="{StaticResource TintedBtn}"
+                            Content="＋ 喝一杯" VerticalAlignment="Center" Click="Drink_Click"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 久坐 -->
+                  <Grid MinHeight="60">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="久坐 / 起身拉伸"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="到点提醒起身走动、伸展肩颈，间隔可自定义"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                       <TextBox x:Name="RestMinutes" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
@@ -709,6 +747,8 @@
                     </StackPanel>
                   </Grid>
                   <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 喝水 -->
                   <Grid MinHeight="60">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*"/>
@@ -716,7 +756,7 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
                       <TextBlock Style="{StaticResource RowLabel}" Text="喝水提醒"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="按实际操作时长定时提醒补水，离开或暂停时不计时"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="定时提醒补水，弹窗里可直接记一杯"/>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                       <TextBox x:Name="WaterMinutes" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
@@ -727,15 +767,108 @@
                     </StackPanel>
                   </Grid>
                   <Border Height="1" Background="#F0F0F3"/>
-                  <Grid Height="52">
-                    <StackPanel VerticalAlignment="Center">
+
+                  <!-- 喝水目标 -->
+                  <Grid MinHeight="56">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="每日喝水目标"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="用于今日进度展示，填 0 则不显示目标"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBox x:Name="WaterGoalBox" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
+                               PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="WaterGoal_Changed"/>
+                      <TextBlock Text="杯" FontSize="12" Foreground="#8E8E93" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 护眼 -->
+                  <Grid MinHeight="60">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="护眼提醒（20-20-20）"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="每 20 分钟提醒看远处 20 秒，缓解用眼疲劳"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBox x:Name="EyeMinutes" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
+                               PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="EyeMinutes_Changed"/>
+                      <TextBlock Text="分钟" FontSize="12" Foreground="#8E8E93" Margin="8,0,14,0" VerticalAlignment="Center"/>
+                      <CheckBox x:Name="ChkEye" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                Checked="Eye_Changed" Unchecked="Eye_Changed"/>
+                    </StackPanel>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 弹窗 -->
+                  <Grid MinHeight="56">
+                    <StackPanel VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="置顶弹窗提醒"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="到点在屏幕右下角弹出可操作的提醒窗；关闭后仅保留托盘气泡"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkPopup" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="HealthOption_Changed" Unchecked="HealthOption_Changed"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 提示音 -->
+                  <Grid MinHeight="52">
+                    <StackPanel VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="提醒提示音"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="提醒出现时播放一次系统提示音"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkSound" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="HealthOption_Changed" Unchecked="HealthOption_Changed"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 锁屏暂停 -->
+                  <Grid MinHeight="56">
+                    <StackPanel VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="锁屏 / 睡眠时暂停"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="离开电脑锁屏或睡眠期间冻结计时，回来后继续，不堆积提醒"/>
+                    </StackPanel>
+                    <CheckBox x:Name="ChkLockPause" Style="{StaticResource Switch}" HorizontalAlignment="Right"
+                              VerticalAlignment="Center" Checked="HealthOption_Changed" Unchecked="HealthOption_Changed"/>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 贪睡 -->
+                  <Grid MinHeight="56">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*"/>
+                      <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,8,16,8">
+                      <TextBlock Style="{StaticResource RowLabel}" Text="弹窗延后时间"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="点击“延后”后隔多少分钟再次提醒"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBox x:Name="SnoozeBox" Style="{StaticResource AppleInput}" Width="56" TextAlignment="Center"
+                               PreviewTextInput="NumberOnly_PreviewTextInput" LostFocus="Snooze_Changed"/>
+                      <TextBlock Text="分钟" FontSize="12" Foreground="#8E8E93" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Grid>
+                  <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 全屏静默 -->
+                  <Grid MinHeight="56">
+                    <StackPanel VerticalAlignment="Center" Margin="0,8,16,8">
                       <TextBlock Style="{StaticResource RowLabel}" Text="全屏时静默提醒"/>
-                      <TextBlock Style="{StaticResource RowHint}" Text="全屏游戏、视频或演示期间不弹久坐与喝水提醒，计时顺延"/>
+                      <TextBlock Style="{StaticResource RowHint}" Text="全屏游戏、视频或演示期间不弹窗，计时冻结顺延"/>
                     </StackPanel>
                     <CheckBox x:Name="ChkQuietFs" Style="{StaticResource Switch}" HorizontalAlignment="Right"
                               VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
                   </Grid>
                   <Border Height="1" Background="#F0F0F3"/>
+
+                  <!-- 免打扰时段 -->
                   <Grid MinHeight="60">
                     <Grid.ColumnDefinitions>
                       <ColumnDefinition Width="*"/>
@@ -755,6 +888,11 @@
                                 VerticalAlignment="Center" Checked="Setting_Changed" Unchecked="Setting_Changed"/>
                     </StackPanel>
                   </Grid>
+
+                  <WrapPanel Margin="0,12,0,10">
+                    <Button x:Name="TestHealthBtn" Style="{StaticResource GhostBtn}"
+                            Content="发送测试提醒" Click="TestHealth_Click"/>
+                  </WrapPanel>
                 </StackPanel>
               </Border>
 
@@ -799,7 +937,7 @@
 
         <!-- 底部悬浮标签栏：概览 / 趋势 / 统计 / 设置 -->
         <Grid Grid.Row="2" Margin="22,0,22,12">
-          <TextBlock x:Name="VersionText" Text="v2.0.1" FontSize="10.5"
+          <TextBlock x:Name="VersionText" Text="v2.1.0" FontSize="10.5"
                      Foreground="#B0B0B7" VerticalAlignment="Center" HorizontalAlignment="Left"
                      Margin="6,0,0,0"/>
           <Border HorizontalAlignment="Center" Background="#F2F2F7"

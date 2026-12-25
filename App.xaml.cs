@@ -19,16 +19,19 @@ public partial class App : Application
     private DashboardWindow? _dashboard;
     private DispatcherTimer? _saveTimer;
     private DispatcherTimer? _periodicTimer;
-    private double _restBaseActiveSec;
-    private bool _restArmed;
-    private double _waterBaseActiveSec;
-    private bool _waterArmed;
+    private HealthTracker? _health;
+    private ReminderPopupWindow? _reminderPopup;
+    private bool _sessionLocked;
+    private bool _suspended;
     private bool _exiting;
     // 恢复备份场景：文件已被备份内容覆盖，退出时绝不能再用内存数据落盘。
     private bool _skipPersistOnExit;
 
     public StatsEngine Engine =>
         _engine ?? throw new InvalidOperationException("引擎尚未初始化");
+
+    public HealthTracker Health =>
+        _health ?? throw new InvalidOperationException("健康提醒尚未初始化");
 
     public string DataDir => _store?.RootDir ?? "";
 
@@ -81,6 +84,11 @@ public partial class App : Application
 
         _engine = new StatsEngine(_store, settings);
 
+        _health = new HealthTracker(settings, _store);
+        _health.Due += OnHealthDue;
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
         _hook = new InputHook();
         _hook.KeyDown += (vk, repeat) => _engine.OnKey(vk, repeat);
         _hook.MouseEvent += data => _engine.OnMouse(data);
@@ -125,8 +133,8 @@ public partial class App : Application
         _saveTimer.Tick += (_, _) => _engine.RequestSave();
         _saveTimer.Start();
 
-        // 周期任务：久坐 / 喝水提醒。
-        _periodicTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        // 周期任务：健康提醒调度（5 秒粒度，支持真实时间 / 活跃时长两种口径）。
+        _periodicTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         _periodicTimer.Tick += (_, _) => RunPeriodicTasks();
         _periodicTimer.Start();
 
@@ -190,25 +198,39 @@ public partial class App : Application
 
     public void RefreshHudAppearance() => _hud?.RefreshAppearance();
 
-    /// <summary>设置页切换休息提醒或调整时长后，以当前活跃时长重新起算。</summary>
-    public void ResetRestBaseline()
-    {
-        _restBaseActiveSec = Engine.Today.ActiveSec;
-        _restArmed = true;
-    }
+    /// <summary>设置页切换休息提醒或调整时长后，按当前间隔重新起算。</summary>
+    public void ResetRestBaseline() => _health?.ResetTimer(HealthKind.Rest);
 
-    /// <summary>设置页切换喝水提醒或调整时长后，以当前活跃时长重新起算。</summary>
-    public void ResetWaterBaseline()
+    /// <summary>设置页切换喝水提醒或调整时长后，按当前间隔重新起算。</summary>
+    public void ResetWaterBaseline() => _health?.ResetTimer(HealthKind.Water);
+
+    /// <summary>设置页切换护眼提醒或调整时长后重新起算。</summary>
+    public void ResetEyeBaseline() => _health?.ResetTimer(HealthKind.Eye);
+
+    /// <summary>切换计时模式后，所有提醒按新模式与间隔重新起算。</summary>
+    public void ResetAllHealthTimers() => _health?.ResetAllTimers();
+
+    /// <summary>喝水弹窗 / 面板确认一杯。</summary>
+    public void AddWaterCup() => _health?.AddWaterCup();
+
+    /// <summary>设置页“发送测试提醒”：走一次与真实到点相同的通知通道。</summary>
+    public void TestReminder(HealthKind kind)
     {
-        _waterBaseActiveSec = Engine.Today.ActiveSec;
-        _waterArmed = true;
+        var (title, message) = kind switch
+        {
+            HealthKind.Water => ("该喝水啦", "这是喝水提醒预览，正式提醒会按设定间隔出现。"),
+            HealthKind.Eye => ("让眼睛休息 20 秒", "这是护眼提醒预览：看约 6 米外 20 秒，并多眨眼。"),
+            _ => ("该起身活动啦", "这是久坐提醒预览：起身走动、伸展肩颈、看看远处。")
+        };
+        ShowReminder(kind, title, message);
     }
 
     private void RunPeriodicTasks()
     {
-        // 面板是否打开都不影响后台提醒。
-        CheckRestReminder();
-        CheckWaterReminder();
+        var s = Engine.Settings;
+        bool systemAway = _suspended || (s.PauseReminderOnLock && _sessionLocked);
+        bool blocked = s.Paused || RemindersMuted(s) || systemAway;
+        _health?.Tick(Engine.Today.ActiveSec, blocked);
     }
 
     /// <summary>全屏应用或固定免打扰时段内静默健康提醒。</summary>
@@ -247,74 +269,55 @@ public partial class App : Application
         return true;
     }
 
-    private void CheckRestReminder()
+    private void OnHealthDue(HealthKind kind, string title, string message)
+    {
+        Dispatcher.Invoke(() => ShowReminder(kind, title, message));
+    }
+
+    private void ShowReminder(HealthKind kind, string title, string message)
     {
         var s = Engine.Settings;
-        if (!s.RestReminderEnabled || s.Paused)
+
+        if (s.ReminderSoundEnabled)
         {
-            _restArmed = false;
-            return;
+            try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
         }
 
-        double active = Engine.Today.ActiveSec;
-
-        // 全屏演示或处于免打扰时段时顺延基准，静默期不累积、退出后不补弹。
-        if (RemindersMuted(s))
+        // 弹窗开启且当前没有弹窗时置顶弹出；否则（关闭弹窗 / 已有弹窗）用托盘气泡兜底，避免叠窗。
+        bool canPopup = s.ReminderPopupEnabled &&
+                        (_reminderPopup == null || !_reminderPopup.IsVisible);
+        if (canPopup)
         {
-            _restBaseActiveSec = active;
-            _restArmed = true;
-            return;
+            var popup = new ReminderPopupWindow(kind, title, message, s.ReminderSnoozeMinutes);
+            popup.OnSnooze = () => _health?.Snooze(kind);
+            popup.OnDrink = () => _health?.AddWaterCup();
+            popup.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_reminderPopup, popup)) _reminderPopup = null;
+            };
+            _reminderPopup = popup;
+            popup.Show();
         }
-
-        // 刚开启 / 从暂停恢复 / 周期重置导致计数回退时，重新锚定。
-        if (!_restArmed || active < _restBaseActiveSec)
+        else
         {
-            _restBaseActiveSec = active;
-            _restArmed = true;
-            return;
-        }
-
-        int minutes = Math.Clamp(s.RestReminderMinutes, 1, 240);
-        if (active - _restBaseActiveSec >= minutes * 60)
-        {
-            _tray?.Notify("该休息一下了",
-                $"已连续操作约 {minutes} 分钟，起身活动一下、看看远处吧。");
-            _restBaseActiveSec = active;
+            _tray?.Notify(title, message);
         }
     }
 
-    private void CheckWaterReminder()
+    private void OnSessionSwitch(object? sender, Microsoft.Win32.SessionSwitchEventArgs e)
     {
-        var s = Engine.Settings;
-        if (!s.WaterReminderEnabled || s.Paused)
-        {
-            _waterArmed = false;
-            return;
-        }
+        if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock)
+            _sessionLocked = true;
+        else if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock)
+            _sessionLocked = false;
+    }
 
-        double active = Engine.Today.ActiveSec;
-
-        if (RemindersMuted(s))
-        {
-            _waterBaseActiveSec = active;
-            _waterArmed = true;
-            return;
-        }
-
-        if (!_waterArmed || active < _waterBaseActiveSec)
-        {
-            _waterBaseActiveSec = active;
-            _waterArmed = true;
-            return;
-        }
-
-        int minutes = Math.Clamp(s.WaterReminderMinutes, 1, 240);
-        if (active - _waterBaseActiveSec >= minutes * 60)
-        {
-            _tray?.Notify("该喝水啦",
-                $"已连续操作约 {minutes} 分钟，起身接杯水，顺便活动一下吧。");
-            _waterBaseActiveSec = active;
-        }
+    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Suspend)
+            _suspended = true;
+        else if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+            _suspended = false;
     }
 
     public void TogglePause()
@@ -479,6 +482,7 @@ public partial class App : Application
                 _dashboard.AllowClose = true;
                 _dashboard.Close();
             }
+            try { _reminderPopup?.Close(); } catch { }
 
             // 恢复备份时磁盘已是备份内容，Engine.Dispose 内部还会 Save，必须整体跳过。
             if (!_skipPersistOnExit) _engine?.Dispose();
@@ -495,6 +499,9 @@ public partial class App : Application
         {
             _saveTimer?.Stop();
             _periodicTimer?.Stop();
+            Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            try { _health?.Save(); } catch { }
             _hook?.Dispose();
             _tray?.Dispose();
             if (!_skipPersistOnExit) _engine?.Dispose();

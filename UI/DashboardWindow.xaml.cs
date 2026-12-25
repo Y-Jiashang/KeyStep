@@ -188,7 +188,7 @@ public partial class DashboardWindow : Window
     private static string GetVersion()
     {
         var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.0.1";
+        return v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "2.1.0";
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -217,6 +217,9 @@ public partial class DashboardWindow : Window
         if (PageOverview.Visibility == Visibility.Visible) RenderOverview();
         else if (PageStats.Visibility == Visibility.Visible &&
                  StatsAppsPanel.Visibility == Visibility.Visible) RenderApps();
+
+        // 弹窗里记一杯后，设置页计数最多 1 秒内同步。
+        if (PageSettings.Visibility == Visibility.Visible) RefreshHealthToday();
     }
 
     public void RefreshAll()
@@ -225,6 +228,18 @@ public partial class DashboardWindow : Window
         RenderTrend();
         RenderApps();
         UpdateHeatmap();
+        RefreshHealthToday();
+    }
+
+    /// <summary>刷新设置页“今日健康”计数。</summary>
+    private void RefreshHealthToday()
+    {
+        if (HealthTodayText == null || _app == null) return;
+        var d = _app.Health.Day;
+        int goal = _engine.Settings.WaterGoalCups;
+        string water = goal > 0 ? $"喝水 {d.WaterCups}/{goal} 杯" : $"喝水 {d.WaterCups} 杯";
+        string text = $"{water}　·　起身 {d.RestCount} 次　·　护眼 {d.EyeCount} 次";
+        if (HealthTodayText.Text != text) HealthTodayText.Text = text;
     }
 
     // ============ 导航 ============
@@ -1379,6 +1394,18 @@ public partial class DashboardWindow : Window
         QuietStart.Text = s.ReminderQuietStart;
         QuietEnd.Text = s.ReminderQuietEnd;
 
+        // 健康提醒 v2.1
+        if (s.ReminderTimeMode == "active") ModeActive.IsChecked = true;
+        else ModeNatural.IsChecked = true;
+        ChkEye.IsChecked = s.EyeReminderEnabled;
+        EyeMinutes.Text = Math.Clamp(s.EyeReminderMinutes <= 0 ? 20 : s.EyeReminderMinutes, 1, 240).ToString();
+        WaterGoalBox.Text = Math.Max(0, s.WaterGoalCups).ToString();
+        ChkPopup.IsChecked = s.ReminderPopupEnabled;
+        ChkSound.IsChecked = s.ReminderSoundEnabled;
+        ChkLockPause.IsChecked = s.PauseReminderOnLock;
+        SnoozeBox.Text = Math.Clamp(s.ReminderSnoozeMinutes <= 0 ? 5 : s.ReminderSnoozeMinutes, 1, 60).ToString();
+        RefreshHealthToday();
+
         try
         {
             var storage = BackupService.GetStorageInfo(_app.DataDir);
@@ -1551,6 +1578,76 @@ public partial class DashboardWindow : Window
     private void NumberOnly_PreviewTextInput(object sender, TextCompositionEventArgs e)
     {
         e.Handled = !e.Text.All(char.IsDigit);
+    }
+
+    // ============ 健康提醒 v2.1 ============
+
+    private void HealthMode_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        _engine.Settings.ReminderTimeMode = ModeActive.IsChecked == true ? "active" : "natural";
+        _engine.Save();
+        _app.ResetAllHealthTimers();
+    }
+
+    private void Eye_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        bool on = ChkEye.IsChecked == true;
+        _engine.Settings.EyeReminderEnabled = on;
+        _engine.Save();
+        if (on) _app.ResetEyeBaseline();
+    }
+
+    private void EyeMinutes_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        int m = int.TryParse(EyeMinutes.Text, out var v) ? Math.Clamp(v, 1, 240) : 20;
+        EyeMinutes.Text = m.ToString();
+        _engine.Settings.EyeReminderMinutes = m;
+        _engine.Save();
+        if (_engine.Settings.EyeReminderEnabled) _app.ResetEyeBaseline();
+    }
+
+    private void WaterGoal_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        int g = int.TryParse(WaterGoalBox.Text, out var v) ? Math.Max(0, v) : 8;
+        WaterGoalBox.Text = g.ToString();
+        _engine.Settings.WaterGoalCups = g;
+        _engine.Save();
+        RefreshHealthToday();
+    }
+
+    private void HealthOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        var s = _engine.Settings;
+        s.ReminderPopupEnabled = ChkPopup.IsChecked == true;
+        s.ReminderSoundEnabled = ChkSound.IsChecked == true;
+        s.PauseReminderOnLock = ChkLockPause.IsChecked == true;
+        _engine.Save();
+    }
+
+    private void Snooze_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_ready) return;
+        int m = int.TryParse(SnoozeBox.Text, out var v) ? Math.Clamp(v, 1, 60) : 5;
+        SnoozeBox.Text = m.ToString();
+        _engine.Settings.ReminderSnoozeMinutes = m;
+        _engine.Save();
+    }
+
+    private void Drink_Click(object sender, RoutedEventArgs e)
+    {
+        _app.AddWaterCup();
+        RefreshHealthToday();
+    }
+
+    private void TestHealth_Click(object sender, RoutedEventArgs e)
+    {
+        // 喝水弹窗是按钮最全的一种（含“已喝一杯”），用它做预览。
+        _app.TestReminder(KeyStep.Core.HealthKind.Water);
     }
 
     private void Goal_Changed(object sender, RoutedEventArgs e)

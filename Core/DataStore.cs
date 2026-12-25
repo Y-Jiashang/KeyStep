@@ -19,6 +19,7 @@ public sealed class DataStore
     public string ArchiveDir { get; }
     public string SettingsPath => Path.Combine(RootDir, "settings.json");
     public string LifetimePath => Path.Combine(RootDir, "lifetime.json");
+    public string HealthPath => Path.Combine(RootDir, "health.json");
 
     public DataStore()
     {
@@ -119,6 +120,30 @@ public sealed class DataStore
         try
         {
             AtomicWrite(LifetimePath, JsonSerializer.Serialize(lifetime, JsonOptions));
+        }
+        catch { }
+    }
+
+    public HealthDay LoadHealth()
+    {
+        try
+        {
+            if (File.Exists(HealthPath))
+            {
+                var json = File.ReadAllText(HealthPath, Encoding.UTF8);
+                var h = JsonSerializer.Deserialize<HealthDay>(json);
+                if (h != null) return h;
+            }
+        }
+        catch { }
+        return new HealthDay { Date = DateTime.Today.ToString("yyyy-MM-dd") };
+    }
+
+    public void SaveHealth(HealthDay health)
+    {
+        try
+        {
+            AtomicWrite(HealthPath, JsonSerializer.Serialize(health, JsonOptions));
         }
         catch { }
     }
