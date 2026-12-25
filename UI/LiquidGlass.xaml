@@ -28,6 +28,12 @@
   </LinearGradientBrush>
   <SolidColorBrush x:Key="SidebarLineBrush" Color="#59D6DBE8"/>
 
+  <!-- 全局隐藏滚动条：不显示系统灰条与箭头，但保留滚轮 / 触摸滚动能力 -->
+  <Style TargetType="ScrollViewer">
+    <Setter Property="VerticalScrollBarVisibility" Value="Hidden"/>
+    <Setter Property="HorizontalScrollBarVisibility" Value="Hidden"/>
+  </Style>
+
   <!-- 卡片玻璃：上亮下柔，模拟受光面 -->
   <LinearGradientBrush x:Key="CardGlassBrush" StartPoint="0,0" EndPoint="0,1">
     <GradientStop Color="#F7FFFFFF" Offset="0"/>
