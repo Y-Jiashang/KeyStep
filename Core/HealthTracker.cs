@@ -24,7 +24,7 @@ public sealed class HealthTracker
     private double _lastActive;
     private int _restTipIndex;
 
-    /// <summary>提醒到点：参数为类型、标题、正文。由 App 决定弹窗 / 托盘 / 声音。</summary>
+    /// <summary>提醒到点：参数为类型、标题、正文。由 App 统一用应用内卡片队列与提示音呈现。</summary>
     public event Action<HealthKind, string, string>? Due;
 
     public HealthTracker(Settings settings, DataStore store)

@@ -92,7 +92,7 @@ public sealed class Settings
     /// <summary>每日喝水目标杯数（0 表示不显示目标）。</summary>
     public int WaterGoalCups { get; set; } = 8;
 
-    /// <summary>是否使用置顶弹窗提醒；关闭时仅走托盘气泡。</summary>
+    /// <summary>是否使用应用内提醒卡片；关闭后健康提醒不弹卡片也不发系统通知，提示音仍由独立开关控制。</summary>
     public bool ReminderPopupEnabled { get; set; } = true;
 
     /// <summary>提醒时播放系统提示音。</summary>

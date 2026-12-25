@@ -21,6 +21,8 @@ public partial class App : Application
     private DispatcherTimer? _periodicTimer;
     private HealthTracker? _health;
     private ReminderPopupWindow? _reminderPopup;
+    private HealthKind? _currentPopupKind;
+    private readonly Queue<(HealthKind Kind, string Title, string Message)> _reminderQueue = new();
     private bool _sessionLocked;
     private bool _suspended;
     private bool _exiting;
@@ -222,7 +224,7 @@ public partial class App : Application
             HealthKind.Eye => ("让眼睛休息 20 秒", "这是护眼提醒预览：看约 6 米外 20 秒，并多眨眼。"),
             _ => ("该起身活动啦", "这是久坐提醒预览：起身走动、伸展肩颈、看看远处。")
         };
-        ShowReminder(kind, title, message);
+        EnqueueReminder(kind, title, message, priority: true, force: true);
     }
 
     private void RunPeriodicTasks()
@@ -271,10 +273,15 @@ public partial class App : Application
 
     private void OnHealthDue(HealthKind kind, string title, string message)
     {
-        Dispatcher.Invoke(() => ShowReminder(kind, title, message));
+        Dispatcher.Invoke(() => EnqueueReminder(kind, title, message));
     }
 
-    private void ShowReminder(HealthKind kind, string title, string message)
+    /// <summary>
+    /// 健康提醒统一走应用内卡片：已有卡片时排队串行展示，同类不重复堆叠；
+    /// 不再使用系统托盘气泡，避免卡片与系统通知同时出现。
+    /// </summary>
+    private void EnqueueReminder(HealthKind kind, string title, string message,
+        bool priority = false, bool force = false)
     {
         var s = Engine.Settings;
 
@@ -283,24 +290,77 @@ public partial class App : Application
             try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
         }
 
-        // 弹窗开启且当前没有弹窗时置顶弹出；否则（关闭弹窗 / 已有弹窗）用托盘气泡兜底，避免叠窗。
-        bool canPopup = s.ReminderPopupEnabled &&
-                        (_reminderPopup == null || !_reminderPopup.IsVisible);
-        if (canPopup)
+        // 非强制（真实到点）且关闭了卡片：不弹卡片，也不发系统通知；提示音是独立开关。
+        if (!force && !s.ReminderPopupEnabled) return;
+
+        if (priority)
         {
-            var popup = new ReminderPopupWindow(kind, title, message, s.ReminderSnoozeMinutes);
-            popup.OnSnooze = () => _health?.Snooze(kind);
-            popup.OnDrink = () => _health?.AddWaterCup();
-            popup.Closed += (_, _) =>
+            _reminderQueue.Clear();
+            if (_reminderPopup != null)
             {
-                if (ReferenceEquals(_reminderPopup, popup)) _reminderPopup = null;
-            };
-            _reminderPopup = popup;
-            popup.Show();
+                try { _reminderPopup.Close(); } catch { }
+                _reminderPopup = null;
+                _currentPopupKind = null;
+            }
+            PresentReminder(kind, title, message);
+            return;
         }
+
+        // 同一类提醒正在展示或已在队列中，不重复排队。
+        if (_currentPopupKind == kind) return;
+        if (_reminderQueue.Any(n => n.Kind == kind)) return;
+
+        if (_reminderPopup == null || !_reminderPopup.IsVisible)
+            PresentReminder(kind, title, message);
         else
+            _reminderQueue.Enqueue((kind, title, message));
+    }
+
+    private void PresentReminder(HealthKind kind, string title, string message)
+    {
+        if (_exiting) return;
+
+        var s = Engine.Settings;
+        var popup = new ReminderPopupWindow(kind, title, message, s.ReminderSnoozeMinutes);
+        popup.OnSnooze = () => _health?.Snooze(kind);
+        popup.OnDrink = () => _health?.AddWaterCup();
+        popup.Closed += (_, _) =>
         {
-            _tray?.Notify(title, message);
+            if (ReferenceEquals(_reminderPopup, popup))
+            {
+                _reminderPopup = null;
+                _currentPopupKind = null;
+            }
+
+            if (_exiting) return;
+            // 在 Close 事件内同步弹出下一个窗口可能引发重入，放到 Dispatcher 空闲时处理。
+            Dispatcher.BeginInvoke(new Action(DrainReminderQueue));
+        };
+
+        _currentPopupKind = kind;
+        _reminderPopup = popup;
+        popup.Show();
+    }
+
+    private void DrainReminderQueue()
+    {
+        if (_exiting) return;
+        if (_reminderPopup != null && _reminderPopup.IsVisible) return;
+
+        while (_reminderQueue.Count > 0)
+        {
+            var next = _reminderQueue.Dequeue();
+
+            // 排队期间用户关闭了卡片开关：丢弃剩余视觉提醒（提示音已在入队时响过）。
+            if (!Engine.Settings.ReminderPopupEnabled)
+            {
+                _reminderQueue.Clear();
+                return;
+            }
+            if (_currentPopupKind == next.Kind) continue;
+
+            PresentReminder(next.Kind, next.Title, next.Message);
+            return;
         }
     }
 
@@ -495,6 +555,9 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _exiting = true;
+        _reminderQueue.Clear();
+        try { _reminderPopup?.Close(); } catch { }
         try
         {
             _saveTimer?.Stop();
